@@ -1,6 +1,9 @@
 import numbers
+import re
 import sys
 import warnings
+
+from .latex import quantity_latex
 
 try:
     import numpy as np
@@ -25,6 +28,20 @@ def _is_sympy(value):
     return sp is not None and isinstance(value, (sp.Expr, sp.MatrixBase))
 
 
+def _is_uncertain(value):
+    """True for a number with uncertainty, without importing uncertainties."""
+    module = sys.modules.get('uncertainties')
+    return module is not None and isinstance(value, module.UFloat)
+
+
+def make_uncertain(value, error):
+    """A number with uncertainty, or a plain one if the error is zero."""
+    from uncertainties import ufloat
+    if not error >= 0:
+        raise ValueError("The uncertainty must be a positive number")
+    return ufloat(value, error) if error else value
+
+
 def _is_pandas(value):
     """True for a Series, DataFrame or Index, without importing pandas."""
     pd = sys.modules.get('pandas')
@@ -46,6 +63,7 @@ def _is_plain(value):
     return (isinstance(value, (numbers.Number, list))
             or (HAS_NUMPY and isinstance(value, np.ndarray))
             or _is_sympy(value)
+            or _is_uncertain(value)
             or (_is_pandas(value) and not _has_objects(value)))
 
 
@@ -204,6 +222,20 @@ class Quantity:
             value = value.copy()
         return Quantity(value, target._units, self.registry)
 
+    # --- Uncertainty ---
+
+    @property
+    def nominal(self):
+        """The central value, without its uncertainty."""
+        value = self.value.nominal_value if _is_uncertain(self.value) else self.value
+        return Quantity(value, self._units, self.registry)
+
+    @property
+    def uncertainty(self):
+        """The standard uncertainty, as a quantity; zero if the value is exact."""
+        error = self.value.std_dev if _is_uncertain(self.value) else 0.0
+        return Quantity(error, self._difference()._units, self.registry)
+
     # --- Numpy protocol (only used when numpy is installed) ---
 
     def __array__(self, dtype=None, copy=None):
@@ -247,7 +279,8 @@ class Quantity:
 
     def __bool__(self):
         # Needed because __len__ would otherwise decide it, and scalars have none
-        return bool(self._base_value() if self._is_absolute() else self.value)
+        q = self.nominal
+        return bool(q._base_value() if q._is_absolute() else q.value)
 
     def __float__(self):
         return float(self._dimensionless_value())
@@ -278,7 +311,27 @@ class Quantity:
         return f"{num_str or '1'}/{den_str}"
 
     def __str__(self):
+        if _is_uncertain(self.value):
+            return self._with_unit(self._uncertain_text(f"{self.value:P}"))
         return self._with_unit(str(self.value))
+
+    def _uncertain_text(self, text):
+        """Write (9.81 ± 0.02) m/s^2, where the parentheses show what the unit covers."""
+        text = re.sub(r'\s*(±|\+/-)\s*', ' ± ', text)
+        return f"({text})" if self._units and not text.startswith('(') else text
+
+    def to_latex(self, digits=None):
+        """LaTeX of a single value, rounded to some significant digits (6 by default)."""
+        if np is not None and np.ndim(self.value) or isinstance(self.value, list):
+            raise TypeError("Only a single value can be written in LaTeX")
+        return quantity_latex(self, digits)
+
+    def _repr_latex_(self):
+        """How Jupyter shows a quantity. Arrays and tables keep their usual form."""
+        try:
+            return f"${self.to_latex()}$"
+        except TypeError:
+            return None
 
     def _with_unit(self, text):
         # Tables take several lines, so their unit goes on a line of its own
@@ -295,6 +348,8 @@ class Quantity:
             text = np.array2string(self.value, formatter={'all': lambda v: format(v, spec)})
         elif isinstance(self.value, list):
             text = "[" + ", ".join(format(v, spec) for v in self.value) + "]"
+        elif _is_uncertain(self.value):
+            text = self._uncertain_text(format(self.value, spec))
         else:
             text = format(self.value, spec)
         return self._with_unit(text)
@@ -363,6 +418,8 @@ class Quantity:
 
     def __abs__(self):
         self._require_not_absolute("take the absolute value of")
+        if _is_uncertain(self.value):
+            return -self if self.value.nominal_value < 0 else self
         return self._map(abs)
 
     def __round__(self, ndigits=None):
@@ -437,6 +494,8 @@ class Quantity:
         return other if isinstance(other, Quantity) else None
 
     def _compare(self, func, other):
+        if _is_uncertain(self.value) or _is_uncertain(other.value):
+            return self.nominal._compare(func, other.nominal)
         # Same units: compare the values as they are, without rounding
         if self._units == other._units:
             return _apply(func, self.value, other.value)

@@ -15,6 +15,7 @@ def main(argv=None):
     parser.add_argument('--var', metavar='NAME=VALUE', action='append', default=[],
                         help="value of a variable; can be repeated")
     parser.add_argument('--json', action='store_true', help="print the result as JSON")
+    parser.add_argument('--latex', action='store_true', help="print it as a LaTeX equation")
     parser.add_argument('--units', action='store_true', help="list units, constants and functions")
     args = parser.parse_args(argv)
 
@@ -31,11 +32,11 @@ def main(argv=None):
             parser.error(f"--var needs NAME=VALUE, not '{item}'")
         variables[name.strip()] = value
 
-    result = calculate(args.expression, args.to, variables)
+    result = calculate(args.expression, args.to, variables, latex=args.latex)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     elif result['ok']:
-        print(result['result'])
+        print(result['latex'] if args.latex else result['result'])
     else:
         hint = f". {result['hint']}" if result['hint'] else ""
         print(f"Error: {result['message']}{hint}", file=sys.stderr)

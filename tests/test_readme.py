@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-for module in ("numpy", "scipy", "sympy"):
+for module in ("numpy", "scipy", "sympy", "uncertainties"):
     pytest.importorskip(module)
 pytest.importorskip("pandas", minversion="2.1")
 
