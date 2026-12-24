@@ -41,7 +41,7 @@ except ValueError as error:
 | **Real dimensional analysis** | `N*m`, `J` and `W*s` are the same thing, because every unit is built on the SI base dimensions |
 | **Safe temperatures** | Absolute temperatures and differences are never confused |
 | **SI prefixes** | `reg.kilometer`, `reg.nm`, `reg.GW`, … |
-| **Your own units** | `reg.define('bar', 'Pa', 1e5)` |
+| **Your own units** | `reg.define('mpg', 'mile/gallon')` |
 | **Works with your tools** | NumPy, pandas and SymPy keep the units; SciPy with a simple pattern |
 
 ## Contents
@@ -113,13 +113,15 @@ print(f"{1234567 * reg.Pa:,.0f}")        # 1,234,567 Pa
 ### Define your own units
 
 ```python
-reg.define('bar', 'Pa', 1e5)             # 1 bar = 100000 Pa
-reg.define('volt', 'W/A')                # From other units
+import math
+
+reg.define('rpm', 'rad/min', 2 * math.pi)  # 1 turn = 2 pi rad
+reg.define('mpg', 'mile/gallon')         # From other units
 reg.define('dollar')                     # A new dimension
 
-print((2 * reg.bar).to('kPa'))           # 200.0 kPa
-price = 0.15 * reg.dollar / (reg.kW * reg.hr)
-print(f"{(price * (90 * reg.MJ)).to('dollar'):.2f}")  # 3.75 dollar
+print(f"{(1500 * reg.rpm).to('rad/s'):.1f}")  # 157.1 rad/s
+price = 0.15 * reg.dollar / reg.kWh
+print(f"{(price * (25 * reg.kWh)).to('dollar'):.2f}")  # 3.75 dollar
 ```
 
 ### Physical constants
@@ -283,27 +285,43 @@ Complete programs, in [`examples/`](https://github.com/EdgarConD/DimPy/tree/main
 
 | Quantity | Units |
 |---|---|
-| Length | `m` `meter` `inch` `ft` `yd` `mile` |
-| Mass | `kg` `g` `gram` `lb` `oz` |
-| Time | `s` `second` `min` `hr` `day` |
+| Length | `m` `meter` `inch` `ft` `yd` `mile` `nmi` `angstrom` `au` `ly` |
+| Area | `ha` `acre` |
+| Volume | `L` `l` `liter` `gallon` `quart` `pint` `cup` `floz` |
+| Mass | `kg` `g` `gram` `t` `tonne` `lb` `oz` |
+| Time | `s` `second` `min` `minute` `h` `hr` `hour` `day` `week` `year` |
+| Frequency | `Hz` `hertz` |
+| Speed | `kph` `mph` `knot` |
 | Temperature | `K` `kelvin` `degC` `celsius` `degF` `fahrenheit` `degR` `rankine` |
+| Force | `N` `newton` `kgf` `lbf` `dyn` |
+| Pressure | `Pa` `pascal` `kPa` `bar` `atm` `psi` `mmHg` `torr` |
+| Energy | `J` `joule` `Wh` `cal` `BTU` `eV` |
+| Power | `W` `watt` `hp` `cv` |
 | Electric current | `A` `ampere` |
+| Electric charge | `coulomb` `Ah` |
+| Voltage | `V` `volt` |
+| Resistance, conductance | `ohm` `Ω` `S` `siemens` |
+| Capacitance, inductance | `farad` `H` `henry` |
+| Magnetism | `T` `tesla` `Wb` `weber` |
 | Amount of substance | `mol` `mole` |
 | Luminous intensity | `cd` `candela` |
-| Force | `N` `newton` |
-| Energy | `J` `joule` |
-| Power | `W` `watt` |
-| Pressure | `Pa` `pascal` `kPa` `mmHg` |
-| Volume | `L` `l` `liter` |
 | Angle | `rad` `radian` `deg` `degree` |
 
 All of them accept SI prefixes, short (`k`, `m`, `u`, `n`, …) or long (`kilo`,
-`milli`, `micro`, `nano`, …): `reg.mL`, `reg.kilowatt`, `reg.um`.
+`milli`, `micro`, `nano`, …): `reg.mL`, `reg.kWh`, `reg.kcal`, `reg.um`.
+
+Volumes are US units, `hp` is mechanical, `cv` is metric horsepower and `cal` is
+4.184 J.
 
 ## Good to know
 
 - **Everything after a `/` divides:** `"J/kg K"` means `J/(kg K)`. Use
   parentheses if in doubt.
+- **`C` and `F` are temperatures.** Write `coulomb` and `farad` in full.
+- **There is no `rpm`**, because `Hz` and `rad/s` are both `1/s` in the SI and one of
+  the conversions would be wrong. [Define it](#define-your-own-units) the way you need.
+- **Use arrays for large calculations.** An operation takes a few microseconds,
+  whether it is on one number or on a small array.
 - **Angles are dimensionless**, as in the SI, so `rad/s` and `1/s` are compatible.
 - **Equality allows for rounding error**, so `3 * reg.ft == 1 * reg.yd`. For that
   reason, quantities cannot be dictionary keys.

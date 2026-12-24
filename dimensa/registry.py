@@ -1,4 +1,5 @@
 import re
+from collections import namedtuple
 
 from .quantity import Quantity
 
@@ -14,9 +15,18 @@ _UNIT_TOKEN = re.compile(r'''
     )
 ''', re.VERBOSE)
 
+# What a combination of units amounts to in base units
+UnitInfo = namedtuple('UnitInfo', 'factor dims offset delta')
+
+_CACHE_SIZE = 1000
+
+
 class UnitRegistry:
     def __init__(self, autoload=True):
         self._units = {}
+        # Caches of normalize_units and unit_info, emptied when a unit is defined
+        self._normalized = {}
+        self._info = {}
         
         # SI Prefixes
         self._prefixes = {
@@ -51,17 +61,42 @@ class UnitRegistry:
         self.define('ft', 'inch', 12)
         self.define('yd', 'ft', 3)
         self.define('mile', 'yd', 1760)
+        self.define('nmi', 'm', 1852)  # Nautical mile
+        self.define('angstrom', 'm', 1e-10)
+        self.define('au', 'm', 149597870700)  # Astronomical unit
+        self.define('ly', 'm', 9460730472580800)  # Light-year
 
         # Mass (prefixes apply to the gram: 'milligram', 'kilogram')
         self.define('gram', 'kg', 0.001)
         self.alias('g', 'gram')
         self.define('lb', 'kg', 0.45359237)
         self.define('oz', 'lb', 1/16)
+        self.define('tonne', 'kg', 1000)
+        self.alias('t', 'tonne')
 
         # Time
         self.define('min', 's', 60)
         self.define('hr', 'min', 60)
         self.define('day', 'hr', 24)
+        self.define('week', 'day', 7)
+        self.define('year', 'day', 365.25)  # Julian year
+        self.alias('minute', 'min')
+        self.alias('hour', 'hr')
+        self.alias('h', 'hr')
+
+        # Frequency. There is no rpm: in SI both rad/s and Hz are 1/s, so
+        # whichever way it was defined, one of the conversions would be wrong
+        self.define('hertz', '1/s')
+        self.alias('Hz', 'hertz')
+
+        # Speed
+        self.define('kph', 'km/h')
+        self.define('mph', 'mile/h')
+        self.define('knot', 'nmi/h')
+
+        # Area
+        self.define('ha', 'm^2', 1e4)
+        self.define('acre', 'yd^2', 4840)
 
         # Temperature
         self.define('celsius', 'kelvin', 1.0, 273.15)
@@ -80,17 +115,54 @@ class UnitRegistry:
         self.alias('J', 'joule')
         self.define('watt', 'J/s')
         self.alias('W', 'watt')
+        self.define('dyn', 'N', 1e-5)
+        self.define('kgf', 'N', 9.80665)
+        self.define('lbf', 'kgf', 0.45359237)
+        self.define('cal', 'J', 4.184)  # Thermochemical
+        self.define('BTU', 'J', 1055.05585262)  # International Table
+        self.define('eV', 'J', 1.602176634e-19)
+        self.define('Wh', 'W*h')
+        self.define('hp', 'ft*lbf/s', 550)  # Mechanical
+        self.define('cv', 'kgf*m/s', 75)  # Metric horsepower
 
         # Pressure
         self.define('pascal', 'N/m^2')
         self.alias('Pa', 'pascal')
         self.define('kPa', 'pascal', 1000)
         self.define('mmHg', 'pascal', 133.3223684)
+        self.define('bar', 'pascal', 1e5)
+        self.define('atm', 'pascal', 101325)
+        self.define('torr', 'atm', 1/760)
+        self.define('psi', 'lbf/inch^2')
 
         # Volume
         self.define('liter', 'm^3', 0.001)
         self.alias('L', 'liter')
         self.alias('l', 'liter')
+        self.define('gallon', 'inch^3', 231)  # US
+        self.define('quart', 'gallon', 1/4)
+        self.define('pint', 'gallon', 1/8)
+        self.define('cup', 'gallon', 1/16)
+        self.define('floz', 'gallon', 1/128)
+
+        # Electricity and magnetism. C and F already are celsius and fahrenheit,
+        # so coulomb and farad only have their full names
+        self.define('coulomb', 'A*s')
+        self.define('Ah', 'A*h')
+        self.define('volt', 'W/A')
+        self.alias('V', 'volt')
+        self.define('ohm', 'V/A')
+        self.alias('\u03a9', 'ohm')  # Greek omega
+        self.alias('\u2126', 'ohm')  # Ohm sign
+        self.define('siemens', 'A/V')
+        self.alias('S', 'siemens')
+        self.define('farad', 'coulomb/V')
+        self.define('weber', 'V*s')
+        self.alias('Wb', 'weber')
+        self.define('tesla', 'Wb/m^2')
+        self.alias('T', 'tesla')
+        self.define('henry', 'Wb/A')
+        self.alias('H', 'henry')
 
         # Angles (dimensionless in SI)
         self.define('radian', '')
@@ -124,6 +196,8 @@ class UnitRegistry:
                 'delta': parent.get('delta', False),
             }
         self._units[unit_name] = info
+        self._normalized.clear()
+        self._info.clear()
         self._units.pop('delta_' + unit_name, None)  # Drop it if it is now stale
 
     def alias(self, alias_name, target_name):
@@ -175,6 +249,52 @@ class UnitRegistry:
         # Rounding hides float noise from fractional powers
         dims = {d: round(e, 10) for d, e in dims.items()}
         return factor, {d: e for d, e in dims.items() if e != 0}
+
+    def normalize_units(self, unit):
+        """
+        Turn a unit string or dict into the {unit: exponent} that quantities keep.
+
+        Checks that the units exist, and changes offset units inside a compound
+        unit to their differences: J/degC becomes J/delta_degC.
+        """
+        key = unit if isinstance(unit, str) else tuple(unit.items())
+        cached = self._normalized.get(key)
+        if cached is not None:
+            return cached
+
+        units = self.parse_units(unit) if isinstance(unit, str) else unit
+        units = {u: e for u, e in units.items() if e != 0}
+        for u in units:
+            if not self.resolve_unit(u):
+                raise ValueError(f"Unknown unit: {u}")
+
+        if list(units.values()) != [1]:
+            compound = {}
+            for u, exp in units.items():
+                if self.get_offset(u) != 0:
+                    u = self.delta_unit(u)
+                compound[u] = compound.get(u, 0) + exp
+            units = {u: e for u, e in compound.items() if e != 0}
+
+        # Whole exponents as int: the square root of m^4 is m^2, not m^2.0
+        units = {u: int(e) if e == int(e) else e for u, e in units.items()}
+        if len(self._normalized) >= _CACHE_SIZE:
+            self._normalized.clear()
+        self._normalized[key] = units
+        return units
+
+    def unit_info(self, units):
+        """Factor, dimensions and offset of a normalized {unit: exponent}."""
+        key = tuple(units.items())
+        info = self._info.get(key)
+        if info is None:
+            factor, dims = self.reduce_units(units)
+            single = next(iter(units)) if list(units.values()) == [1] else None
+            info = UnitInfo(factor, dims, self.get_offset(single), self.is_delta(single))
+            if len(self._info) >= _CACHE_SIZE:
+                self._info.clear()
+            self._info[key] = info
+        return info
 
     def parse_units(self, unit_str):
         """
