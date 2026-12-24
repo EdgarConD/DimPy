@@ -144,6 +144,12 @@ def test_hostile_input_is_rejected(expression):
         calc(expression)
 
 
+def test_both_characters_for_mu():
+    for mu in ('\u03bc', '\u00b5'):
+        for other in ('\u03bc', '\u00b5'):
+            assert calc(f"2 * {mu}_1", variables={f"{other}_1": 3}).value == 6
+
+
 def test_invalid_variables():
     for variables in ({'pi': 3}, {'sin': 1}, {'a b': 1}, {'x': "5 kgg"}, {'x': None}):
         with pytest.raises(CalcError):
@@ -171,7 +177,7 @@ def test_structured_answers():
     answer = calculate("0.5 * m * v^2", "kJ", {'m': "1200 kg", 'v': "90 km/h"})
     assert answer == {
         'ok': True, 'result': "375 kJ", 'value': pytest.approx(375), 'unit': "kJ", 'kind': "energy",
-        'interpreted_as': "(0.5 * m) * v^2"}
+        'interpreted_as': "0.5 * m * v^2"}
     failure = calculate("5 metros")
     assert failure == {'ok': False, 'error': 'unknown_name', 'message': "Unknown unit 'metros'",
                        'hint': "Did you mean 'm'?"}
@@ -181,7 +187,7 @@ def test_structured_answers():
 @pytest.mark.parametrize("expression", [
     "10 km / 2 h", "2 + 3 * 4", "2 - (3 - 4)", "8 / (4 / 2)", "-(2 + 3)^2", "(2 * 3)^2",
     "4184 J/(kg*K) * 2 kg * 10 K", "10^-3 m", "(5 + 3) cm", "2 * -3", "3 - -2", "(1/2) m",
-    "atan2(1 m, 2 m) / 3",
+    "atan2(1 m, 2 m) / 3", "2 * 3 / 4 * 5", "2 / 3 / 4", "(5 m)^2", "((5 + 3) cm)^2",
 ])
 def test_interpretation_gives_the_same_result(expression):
     answer = calculate(expression)

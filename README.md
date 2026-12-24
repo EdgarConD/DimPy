@@ -42,6 +42,8 @@ except ValueError as error:
 | **Safe temperatures** | Absolute temperatures and differences are never confused |
 | **SI prefixes** | `reg.kilometer`, `reg.nm`, `reg.GW`, … |
 | **Your own units** | `reg.define('mpg', 'mile/gallon')` |
+| **Uncertainty** | `9.81 ± 0.02 m/s^2` is carried through the whole calculation |
+| **Equations** | Formulas in LaTeX for Jupyter and reports |
 | **Ready for AI** | A text calculator and an MCP server, with errors that explain themselves |
 | **Works with your tools** | NumPy, pandas and SymPy keep the units; SciPy with a simple pattern |
 
@@ -50,6 +52,8 @@ except ValueError as error:
 [Installation](#installation) ·
 [Basics](#basics) ·
 [Quick calculator](#quick-calculator) ·
+[Uncertainty](#uncertainty) ·
+[Equations](#equations) ·
 [AI assistants](#for-ai-assistants) ·
 [Temperature](#temperature) ·
 [NumPy](#numpy) ·
@@ -67,7 +71,7 @@ except ValueError as error:
 pip install git+https://github.com/EdgarConD/Dimensa
 ```
 
-It needs Python 3.8 or later, and installs NumPy.
+It needs Python 3.8 or later, and installs NumPy and uncertainties.
 
 ## Basics
 
@@ -179,6 +183,52 @@ dimensa "80 kg * 9.81 m/s^2" --to N
 dimensa "0.5 * m * v^2" --to kJ --var m="1200 kg" --var v="90 km/h" --json
 ```
 
+## Uncertainty
+
+Measurements have an uncertainty, and Dimensa carries it through the calculation:
+
+```python
+g = reg.measure(9.81, 0.02, 'm/s^2')     # Or reg.parse("9.81 ± 0.02 m/s^2")
+weight = reg.measure(80, 0.5, 'kg') * g
+print(weight.to('N'))                    # (785 ± 5) N
+print(f"{weight.nominal.to('N'):.1f}")   # 784.8 N
+print(f"{weight.uncertainty.to('N'):.1f}")  # 5.2 N
+```
+
+It also works in `calc`, with a value or a percentage:
+
+```python
+print(calc("U / I", to="ohm", U="12.0 ± 0.1 V", I="2.00 A ± 1%"))  # (6.00 ± 0.08) ohm
+```
+
+- The number after ± is one standard deviation, and the result is rounded to match it.
+- A measurement used twice counts as the same one, so `x - x` is exactly 0.
+- The propagation is the usual linear approximation, done by the
+  [uncertainties](https://pypi.org/project/uncertainties/) package. It is good for small
+  uncertainties.
+- Comparisons use the central value, and constants such as `G_N` are taken as exact.
+
+## Equations
+
+`equation` writes the formula, the formula with its values, and the result. In Jupyter
+it is shown like this:
+
+```python
+from dimensa import equation
+
+pendulum = equation("g = 4 * pi^2 * L / T^2", to="m/s^2",
+                    L="1.000 ± 0.002 m", T="2.007 ± 0.005 s")
+print(pendulum)                          # g = 4 * pi^2 * L / T^2 = (9.80 ± 0.05) m/s^2
+```
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/EdgarConD/Dimensa/main/docs/equation.png" alt="g = 4 pi^2 L / T^2, then the same with its values, and the result (9.80 ± 0.05) m/s^2" width="380">
+</div>
+
+`pendulum.latex` has the LaTeX for your report, and `pendulum.result` the quantity. In
+the terminal, use `dimensa "..." --latex`. Any single quantity is also shown as an
+equation in Jupyter, and `q.to_latex()` gives its code.
+
 ## For AI assistants
 
 Language models are good at choosing a formula, and less so at arithmetic and unit
@@ -196,7 +246,8 @@ print(answer['hint'])                    # To get energy (J), multiply by length
 ```
 
 When it works, the answer has `result`, `value`, `unit`, `kind` and `interpreted_as`,
-which shows how the expression was read.
+which shows how the expression was read. Measured values add `uncertainty`, and
+`latex=True` adds the equation.
 
 The **MCP server** offers the tools `calculate`, `convert` and `list_units` to any
 compatible assistant. It needs Python 3.10 or later. In Claude Code:

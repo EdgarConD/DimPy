@@ -29,11 +29,16 @@ def test_server_over_stdio():
                     await call("calculate", expression="80 kg * 9.81 m/s^2", to="J"),
                     await call("convert", value=90, from_unit="km/h", to_unit="m/s"),
                     await call("list_units"),
+                    await call("calculate", expression="F = m * g_0", to="N", latex=True,
+                               variables={"m": "80 ± 1 kg"}),
                 )
 
-    tools, energy, wrong, speed, units = asyncio.run(asyncio.wait_for(session_script(), 30))
+    tools, energy, wrong, speed, units, measured = asyncio.run(asyncio.wait_for(session_script(), 30))
     assert sorted(tools) == ["calculate", "convert", "list_units"]
     assert energy['result'] == "375 kJ"
     assert wrong['hint'] == "To get energy (J), multiply by length (m)"
     assert speed['value'] == pytest.approx(25)
     assert 'N' in units['units']['force']
+    assert measured['result'] == "(785 ± 10) N"
+    assert measured['uncertainty'] == pytest.approx(9.80665)
+    assert r"F &= m \cdot g_{0}" in measured['latex']

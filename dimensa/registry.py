@@ -1,7 +1,7 @@
 import re
 from collections import namedtuple
 
-from .quantity import Quantity
+from .quantity import Quantity, make_uncertain
 
 _NUMBER = re.compile(r'[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?')
 
@@ -371,12 +371,22 @@ class UnitRegistry:
         return {u: e for u, e in stack[0][0].items() if e != 0}
 
     def parse(self, expression):
-        """Parse a string like '10 km/hr' into a Quantity. The number defaults to 1."""
+        """
+        Parse a string like '10 km/hr' or '9.81 ± 0.02 m/s^2' into a Quantity.
+        The number defaults to 1.
+        """
+        if '±' in expression or '+/-' in expression:
+            from .calculator import parse_uncertain
+            return parse_uncertain(expression, self)
         expression = expression.strip()
         match = _NUMBER.match(expression)
         if match:
             return self.Quantity(float(match.group()), expression[match.end():].strip())
         return self.Quantity(1, expression)
+
+    def measure(self, value, uncertainty, unit=''):
+        """A measured value with its standard uncertainty: measure(9.81, 0.02, 'm/s^2')"""
+        return self.Quantity(make_uncertain(value, uncertainty), unit)
 
     def __getattr__(self, name):
         # Private names are never units; copy and pickle probe for them before

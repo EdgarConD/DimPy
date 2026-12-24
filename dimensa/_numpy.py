@@ -8,7 +8,7 @@ import operator
 
 import numpy as np
 
-from .quantity import Quantity
+from .quantity import Quantity, _is_uncertain
 
 # --- Ufuncs ---
 
@@ -76,7 +76,12 @@ def array_ufunc(ufunc, method, inputs, kwargs):
     if ufunc in _PLAIN:
         return ufunc(q.value)
     if ufunc in _DIMENSIONLESS:
-        return Quantity(ufunc(q._dimensionless_value()), {}, q.registry)
+        value = q._dimensionless_value()
+        if _is_uncertain(value):
+            from uncertainties import umath
+            function = getattr(umath, ufunc.__name__.replace('arc', 'a'), None)
+            return NotImplemented if function is None else Quantity(function(value), {}, q.registry)
+        return Quantity(ufunc(value), {}, q.registry)
 
     if ufunc in _SAME_UNIT:
         unit, values = _common(inputs)

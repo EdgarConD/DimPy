@@ -11,7 +11,9 @@ import math
 import re
 
 from . import constants
-from .quantity import Quantity
+from .expression import Call, Chain, Name, Neg, Num, Pow, WithUnit, names_in, to_latex, to_text
+from .latex import name_latex, quantity_latex
+from .quantity import Quantity, _is_uncertain, make_uncertain
 from .registry import UnitRegistry
 
 MAX_LENGTH = 2000
@@ -74,10 +76,11 @@ _UNIT_HINTS = {
 
 _SUPERSCRIPTS = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁻', '0123456789-')
 _SYMBOLS = {'×': '*', '·': '*', '⋅': '*', '÷': '/', '−': '-', '–': '-', '\u03bc': 'µ', 'π': 'pi',
-            '\u00a0': ' ', '°C': 'degC', '°F': 'degF', '°': 'deg'}
+            '\u00a0': ' ', '+/-': '±', '°C': 'degC', '°F': 'degF', '°': 'deg'}
 
 _NUMBER = re.compile(r'(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?')
 _NAME = re.compile(r'[^\W\d]\w*')
+_LEFT_SIDE = re.compile(r'\s*([^\W\d]\w*)\s*=(?!=)')
 _EXPONENT = r'(?:(?:\^|\*\*)(?:-?\d+(?:\.\d+)?|\(\s*-?\d+(?:\.\d+)?\s*\)))?'
 _UNIT = re.compile(r'(?P<name>[^\W\d]\w*)\b(?!\s*\()' + _EXPONENT)
 _UNIT_GROUP = re.compile(
@@ -147,8 +150,8 @@ class _Parser:
     """
     Recursive descent parser that computes as it reads.
 
-    Each rule returns (value, text, is_atom): the value as a Quantity, and the
-    text it was understood as, with the units in brackets.
+    Each rule returns (value, node): the value as a Quantity, and the structure
+    of what was read, to write it as text or LaTeX.
     """
 
     def __init__(self, text, variables, registry):
@@ -214,42 +217,45 @@ class _Parser:
         if rest[0].isalnum() or rest[0] in '(_.':
             raise CalcError('syntax', f"Missing operator before '{rest[:20]}'",
                             "Write every multiplication with *")
+        if rest[0] == '±':
+            raise CalcError('syntax', "± can only join two numbers",
+                            "Write 9.81 ± 0.02 m/s^2, or 5 m ± 2 cm")
         raise CalcError('syntax', f"Unexpected '{rest[:20]}'")
 
     def sum(self):
         self.depth += 1
         if self.depth > MAX_DEPTH:
             raise CalcError('syntax', "Too many nested parentheses")
-        value, text, atom = self.product()
+        value, node = self.product()
+        first, rest = node, []
         while True:
             op = self.take('+', '-')
             if not op:
                 self.depth -= 1
-                return value, text, atom
-            other, other_text, other_atom = self.product()
+                return value, Chain('sum', first, rest) if rest else first
+            if op == '+' and self.text.startswith('-', self.pos):
+                raise CalcError('ambiguous', "'+-' can be a subtraction or an uncertainty",
+                                "Write a - b, or 9.81 ± 0.02")
+            other, node = self.product()
             if value.dimensions() != other.dimensions():
                 verb = 'add' if op == '+' else 'subtract'
+                text = to_text(Chain('sum', first, rest + [(op, node)]))
                 raise CalcError('dimensions', f"Cannot {verb} {_describe(value)} and "
-                                f"{_describe(other)}: {text} {op} {other_text}")
+                                f"{_describe(other)}: {text}")
             value = value + other if op == '+' else value - other
-            if op == '-' and not other_atom:
-                other_text = f"({other_text})"
-            text, atom = f"{text} {op} {other_text}", False
+            rest.append((op, node))
 
     def product(self):
-        value, text, atom = self.signed()
+        value, first = self.signed()
+        rest = []
         while True:
             self.skip()
-            if self.text.startswith('**', self.pos):
-                return value, text, atom
-            op = self.take('*', '/')
+            op = None if self.text.startswith('**', self.pos) else self.take('*', '/')
             if not op:
-                return value, text, atom
-            other, other_text, other_atom = self.signed()
+                return value, Chain('product', first, rest) if rest else first
+            other, node = self.signed()
             value = value * other if op == '*' else value / other
-            text = text if atom else f"({text})"
-            other_text = other_text if other_atom else f"({other_text})"
-            text, atom = f"{text} {op} {other_text}", False
+            rest.append((op, node))
 
     def signed(self):
         sign = self.take('-', '+')
@@ -258,64 +264,110 @@ class _Parser:
         self.depth += 1
         if self.depth > MAX_DEPTH:
             raise CalcError('syntax', "Too many signs")
-        value, text, atom = self.signed()
+        value, node = self.signed()
         self.depth -= 1
-        if sign == '+':
-            return value, text, atom
-        return -value, f"-{text}" if atom else f"-({text})", False
+        return (value, node) if sign == '+' else (-value, Neg(node))
 
     def power(self):
-        value, text, atom, can_have_unit = self.atom()
+        value, node, can_have_unit = self.atom()
         if self.take('^', '**'):
-            exponent, exponent_text = self.exponent()
-            base = value.value if not value._units else None
-            if base is not None and base < 0 and exponent != int(exponent):
+            exponent, exponent_node = self.exponent()
+            if not value._units and value.nominal.value < 0 and exponent != int(exponent):
                 raise CalcError('math', f"Cannot raise a negative number to {exponent:g}")
-            value = value ** exponent
-            text, atom = f"{text if atom else f'({text})'}^{exponent_text}", True
+            value, node = value ** exponent, Pow(node, exponent_node)
             if self.take('^', '**'):
                 raise CalcError('ambiguous', "Two powers in a row", "Group them with parentheses")
         if can_have_unit:
             unit = self.unit()
             if unit:
                 if value.dimensions():
-                    raise CalcError('ambiguous', f"'{text}' already has units before [{unit}]",
+                    raise CalcError('ambiguous', f"'{to_text(node)}' already has units before [{unit}]",
                                     "Write every multiplication with *")
-                value = self.quantity(float(value), unit)
-                text, atom = f"{text if atom else f'({text})'} [{unit}]", True
-        return value, text, atom
+                value = self.quantity(value._dimensionless_value(), unit)
+                if isinstance(node, Num) and not node.unit:
+                    node = node._replace(unit=unit)  # (9.81 ± 0.02) m/s^2
+                else:
+                    node = WithUnit(node, unit)
+        return value, node
 
     def exponent(self):
-        sign = -1 if self.take('-') else 1
+        negative = self.take('-')
         number = self.match(_NUMBER)
         if number:
-            return sign * float(number.group()), f"{'-' if sign < 0 else ''}{number.group()}"
-        value, text, _, _ = self.atom()
+            text = ('-' if negative else '') + number.group()
+            return float(text), Num(text)
+        value, node, _ = self.atom()
         if value.dimensions():
             raise CalcError('dimensions', f"An exponent must be a plain number, not {_describe(value)}")
-        return sign * float(value), f"({'-' if sign < 0 else ''}{text})"
+        value = value._dimensionless_value()
+        if _is_uncertain(value):
+            raise CalcError('math', "An exponent cannot have an uncertainty")
+        return (-float(value), Neg(node)) if negative else (float(value), node)
+
+    def error(self):
+        """Read ± and a number. Returns its text and its value, or None."""
+        if not self.take('±'):
+            return None
+        number = self.match(_NUMBER)
+        if not number:
+            self.unexpected() if self.peek() else None
+            raise CalcError('syntax', "There is a ± without a number after it")
+        percent = self.take('%') or ''
+        if self.peek() == '^' or self.text.startswith('**', self.pos):
+            raise CalcError('ambiguous', "It is not clear what the power after the uncertainty applies to",
+                            "Write (5 ± 1)^2")
+        return number.group() + percent, float(number.group())
+
+    def number(self, text):
+        """Read what follows a number: a unit, an uncertainty or both."""
+        value = float(text)
+        error = self.error()
+        unit = self.unit()
+        error_unit = None
+        if error is None and unit:
+            error = self.error()  # 5 m ± 2 cm
+            if error and not error[0].endswith('%'):
+                error_unit = self.unit()
+                if not error_unit:
+                    raise CalcError('ambiguous', f"The uncertainty {error[0]} has no unit",
+                                    f"Write {text} ± {error[0]} {unit}")
+
+        if error:
+            size = error[1]
+            if error[0].endswith('%'):
+                size *= abs(value) / 100
+            elif error_unit:
+                own = self.quantity(1, unit)._difference()
+                size = self.convert_error(size, error_unit, own)
+            value = make_uncertain(value, size)
+        node = Num(text, unit, error and error[0], error_unit)
+        return self.quantity(value, unit or ''), node, False
+
+    def convert_error(self, size, unit, own):
+        error = self.quantity(size, unit)._difference()
+        error = self.quantity(size, error._units)  # In 20 degC ± 1 degC, the 1 is a difference
+        if error.dimensions() != own.dimensions():
+            raise CalcError('dimensions', f"The uncertainty is {_describe(error)}, and the value "
+                            f"is {_describe(own)}")
+        return error._value_in(own)
 
     def atom(self):
         """Returns also whether a unit may follow: after a number or parentheses."""
         if self.take('('):
-            value, text, atom = self.sum()
+            value, node = self.sum()
             if not self.take(')'):
                 self.unexpected() if self.peek() else None
                 raise CalcError('syntax', "There is a '(' without its ')'")
-            return value, text, atom, True
+            return value, node, True
 
         number = self.match(_NUMBER)
         if number:
             text = number.group()
-            value = float(text)
             if self.take('%'):
-                return self.quantity(value / 100), f"{text}%", True, False
+                return self.quantity(float(text) / 100), Num(f"{text}%"), False
             if self.peek() == '^' or self.text.startswith('**', self.pos):
-                return self.quantity(value), text, True, True
-            unit = self.unit()
-            if unit:
-                return self.quantity(value, unit), f"{text} [{unit}]", True, False
-            return self.quantity(value), text, True, False
+                return self.quantity(float(text)), Num(text), True
+            return self.number(text)
 
         name = self.match(_NAME)
         if not name:
@@ -324,12 +376,12 @@ class _Parser:
         if self.peek() == '(' and name not in self.variables:
             return self.function(name)
         if name in self.variables:
-            return self.variables[name], name, True, False
+            return self.variables[name], Name(name), False
         if name in CONSTANTS:
             constant = CONSTANTS[name][0]
             if not isinstance(constant, Quantity):
-                return self.quantity(constant), name, True, False
-            return self.quantity(constant.value, constant._units), name, True, False
+                return self.quantity(constant), Name(name), False
+            return self.quantity(constant.value, constant._units), Name(name), False
         if name in FUNCTIONS:
             raise CalcError('syntax', f"'{name}' is a function", f"Write {name}(...)")
         if self.is_unit(name):
@@ -352,17 +404,17 @@ class _Parser:
             raise CalcError('unknown_name', f"Unknown function '{name}'",
                             _suggest(name, self.registry) or "Available: " + ", ".join(FUNCTIONS))
         self.take('(')
-        args, texts = [], []
+        args, nodes = [], []
         while True:
-            value, text, _ = self.sum()
+            value, node = self.sum()
             args.append(value)
-            texts.append(text)
+            nodes.append(node)
             if not self.take(','):
                 break
         if not self.take(')'):
             self.unexpected() if self.peek() else None
             raise CalcError('syntax', f"'{name}(' is missing its ')'")
-        return self.call(name, args), f"{name}({', '.join(texts)})", True, True
+        return self.call(name, args), Call(name, nodes), True
 
     def call(self, name, args):
         expected = {'min': None, 'max': None, 'atan2': 2}.get(name, 1)
@@ -377,19 +429,34 @@ class _Parser:
         if name in ('min', 'max'):
             return min(args) if name == 'min' else max(args)
         if name == 'atan2':
-            return self.quantity(math.atan2(x.value, args[1]._value_in(x)))
+            y, x = x.value, args[1]._value_in(x)
+            return self.quantity(self.math_for(y, x).atan2(y, x))
         if name == 'abs':
             return abs(x)
         if name == 'sqrt':
-            if x.value < 0:
+            if x.nominal.value < 0:
                 raise CalcError('math', "Square root of a negative number")
             return x ** 0.5
         if name == 'cbrt':
             root = abs(x) ** (1 / 3)
-            return -root if x.value < 0 else root
+            return -root if x.nominal.value < 0 else root
         if x.dimensions():
             raise CalcError('dimensions', f"{name}() needs a plain number or an angle, not {_describe(x)}")
-        return self.quantity(_MATH_FUNCTIONS[name](float(x)))
+        value = x._dimensionless_value()
+        module = self.math_for(value)
+        if module is math:
+            return self.quantity(_MATH_FUNCTIONS[name](float(value)))
+        if name == 'log2':
+            return self.quantity(module.log(value) / math.log(2))
+        return self.quantity(getattr(module, 'log' if name == 'ln' else name)(value))
+
+    @staticmethod
+    def math_for(*values):
+        """The math functions that suit the values: umath carries the uncertainty."""
+        if not any(map(_is_uncertain, values)):
+            return math
+        from uncertainties import umath
+        return umath
 
     # Units
 
@@ -526,8 +593,22 @@ def _library_error(error):
                      "and K or delta_degC for a difference")
 
 
+def parse_uncertain(text, registry):
+    """Read a quantity such as '9.81 ± 0.02 m/s^2' keeping its units as written."""
+    return _Parser(text, {}, registry).parse()[0]
+
+
+def _check_finite(value):
+    if _is_uncertain(value):
+        if not math.isfinite(value.std_dev):
+            raise CalcError('math', "The uncertainty cannot be estimated at this value")
+        value = value.nominal_value
+    if isinstance(value, complex) or not math.isfinite(value):
+        raise CalcError('math', "The result is not a finite number")
+
+
 def _evaluate(expression, to, variables, registry):
-    """Returns (result, text of the expression as understood)."""
+    """Returns (result, structure of the expression, values of the variables)."""
     if not isinstance(expression, str):
         raise TypeError("The expression must be a string")
     if len(expression) > MAX_LENGTH:
@@ -535,6 +616,7 @@ def _evaluate(expression, to, variables, registry):
 
     values = {}
     for name, value in variables.items():
+        name = name.replace('\u03bc', 'µ')  # Greek mu and the micro sign look the same
         if not _NAME.fullmatch(name):
             raise CalcError('syntax', f"'{name}' is not a valid variable name")
         if name in CONSTANTS or name in FUNCTIONS:
@@ -542,22 +624,21 @@ def _evaluate(expression, to, variables, registry):
                             "Rename the variable")
         if isinstance(value, str):
             try:
-                value, _ = _evaluate(value, None, {}, registry)
+                value = _evaluate(value, None, {}, registry)[0]
             except CalcError as error:
                 raise CalcError(error.kind, f"In the variable {name}: {error.message}",
                                 error.hint) from None
         elif not isinstance(value, Quantity):
             try:
-                value = registry.Quantity(float(value), {})
+                value = registry.Quantity(value if _is_uncertain(value) else float(value), {})
             except (TypeError, ValueError):
                 raise CalcError('syntax', f"The variable {name} must be a text or a number") from None
         values[name] = value
 
     try:
-        result, text, _ = _Parser(expression, values, registry).parse()
-        if isinstance(result.value, complex) or not math.isfinite(result.value):
-            raise CalcError('math', "The result is not a finite number")
-        return (_convert(result, to) if to is not None else _tidy(result)), text
+        result, node = _Parser(expression, values, registry).parse()
+        _check_finite(result.value)
+        return (_convert(result, to) if to is not None else _tidy(result)), node, values
     except CalcError:
         raise
     except ZeroDivisionError:
@@ -579,23 +660,82 @@ def calc(expression, to=None, variables=None, registry=None, **named):
     Variables are texts, numbers or quantities. Raises CalcError, a ValueError
     whose message says how to fix the expression.
     """
-    result, _ = _evaluate(expression, to, {**(variables or {}), **named},
-                          registry or _default_registry())
-    return result
+    return _evaluate(expression, to, {**(variables or {}), **named},
+                     registry or _default_registry())[0]
 
 
-def calculate(expression, to=None, variables=None, registry=None):
+class Equation:
+    """A solved calculation, which Jupyter shows as an equation. See equation()."""
+
+    def __init__(self, result, text, latex):
+        self.result = result
+        self.text = text
+        self.latex = latex
+
+    def __str__(self):
+        return self.text
+
+    def __repr__(self):
+        return f"<Equation({self.text})>"
+
+    def _repr_latex_(self):
+        return f"$$\\begin{{aligned}}{self.latex}\\end{{aligned}}$$"
+
+
+def equation(expression, to=None, variables=None, registry=None, **named):
+    """
+    Solve a calculation and write it as an equation: the formula, the formula with
+    its values, and the result.
+
+        equation("E = 0.5 * m * v^2", to="kJ", m="1200 kg", v="90 km/h")
+
+    The name before = is optional. In Jupyter it is shown as an equation; .latex has
+    its lines, .result the Quantity and str() a plain version.
+    """
+    left = _LEFT_SIDE.match(expression) if isinstance(expression, str) else None
+    body = expression[left.end():] if left else expression
+    q, node, values = _evaluate(body, to, {**(variables or {}), **named},
+                                registry or _default_registry())
+    for name in names_in(node) - set(values) - {'pi'}:
+        values[name] = CONSTANTS[name][0]
+
+    lines = [to_latex(node)]
+    if names_in(node) - {'pi'}:
+        lines.append(to_latex(node, values))
+    if quantity_latex(q) != lines[-1]:
+        lines.append(quantity_latex(q))
+    text = f"{to_text(node)} = {_rounded(q)}"
+    if left:
+        text = f"{left.group(1)} = {text}"
+        latex = f"{name_latex(left.group(1))} &= " + r" \\ &= ".join(lines)
+    else:
+        latex = f"{lines[0]} " + r" \\ ".join(f"&= {line}" for line in lines[1:])
+    return Equation(q, text, latex.strip())
+
+
+def _rounded(q):
+    return str(q) if _is_uncertain(q.value) else f"{q:.10g}"
+
+
+def calculate(expression, to=None, variables=None, registry=None, latex=False):
     """
     Like calc, but returns a dict ready for JSON and never raises CalcError.
 
     'interpreted_as' shows how the expression was read, with units in brackets.
+    With latex=True there is also a 'latex' equation, as made by equation().
     """
     registry = registry or _default_registry()
     try:
-        q, text = _evaluate(expression, to, variables or {}, registry)
+        if latex:
+            solved = equation(expression, to, variables, registry)
+            expression = _LEFT_SIDE.sub('', expression, 1)
+        q, node, _ = _evaluate(expression, to, variables or {}, registry)
     except CalcError as error:
         return _failure(error)
-    return _answer(q, text)
+    answer = _answer(q, to_text(node))
+    if latex:
+        answer['latex'] = rf"\begin{{aligned}}{solved.latex}\end{{aligned}}"
+    return answer
 
 
 def _failure(error):
@@ -603,14 +743,17 @@ def _failure(error):
 
 
 def _answer(q, text):
-    return {
+    answer = {
         'ok': True,
-        'result': f"{q:.10g}",
-        'value': float(q.value),
+        'result': _rounded(q),
+        'value': float(q.nominal.value),
         'unit': q._unit_str(),
         'kind': _describe(q).rsplit(' (', 1)[0] if q.dimensions() else 'dimensionless',
         'interpreted_as': text,
     }
+    if _is_uncertain(q.value):
+        answer['uncertainty'] = float(q.uncertainty.value)
+    return answer
 
 
 def convert(value, from_unit, to_unit, registry=None):
