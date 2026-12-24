@@ -1,3 +1,5 @@
+import numbers
+
 try:
     import numpy as np
     HAS_NUMPY = True
@@ -5,451 +7,354 @@ except ImportError:
     HAS_NUMPY = False
     np = None
 
+# Relative tolerance for comparisons, so that float rounding inside the
+# conversion factors does not make e.g. 3 ft differ from 1 yd.
+_REL_TOL = 1e-12
+
+# ufunc name -> (method on the left operand, method on the right operand)
+_UFUNC_METHODS = {
+    'add': ('__add__', '__radd__'),
+    'subtract': ('__sub__', '__rsub__'),
+    'multiply': ('__mul__', '__rmul__'),
+    'divide': ('__truediv__', '__rtruediv__'),
+    'true_divide': ('__truediv__', '__rtruediv__'),
+    'equal': ('__eq__', '__eq__'),
+    'not_equal': ('__ne__', '__ne__'),
+    'less': ('__lt__', '__gt__'),
+    'less_equal': ('__le__', '__ge__'),
+    'greater': ('__gt__', '__lt__'),
+    'greater_equal': ('__ge__', '__le__'),
+}
+
+
+def _is_plain(value):
+    """True for unitless operands: numbers, lists and numpy arrays."""
+    return isinstance(value, (numbers.Number, list)) or (
+        HAS_NUMPY and isinstance(value, np.ndarray))
+
+
+def _apply(func, a, b):
+    """Compute func(a, b), element by element for lists when numpy is missing."""
+    if HAS_NUMPY:
+        a = np.array(a) if isinstance(a, list) else a
+        b = np.array(b) if isinstance(b, list) else b
+        return func(a, b)
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            raise ValueError("List lengths differ")
+        return [func(x, y) for x, y in zip(a, b)]
+    if isinstance(a, list):
+        return [func(x, b) for x in a]
+    if isinstance(b, list):
+        return [func(a, y) for y in b]
+    return func(a, b)
+
+
+def _close(a, b):
+    if HAS_NUMPY and (isinstance(a, np.ndarray) or isinstance(b, np.ndarray)):
+        return np.isclose(a, b, rtol=_REL_TOL, atol=0.0)
+    return bool(a == b or abs(a - b) <= _REL_TOL * min(abs(a), abs(b)))
+
+
+def _not(value):
+    if isinstance(value, list):
+        return [not v for v in value]
+    if HAS_NUMPY and isinstance(value, np.ndarray):
+        return ~value
+    return not value
+
+
 class Quantity:
+    """
+    A value (number, list or numpy array) with units.
+
+    Units are kept as written, as {unit: exponent}. The registry knows the
+    factor and the base dimensions of each one, and every conversion, sum and
+    comparison goes through those.
+
+    A quantity whose only unit has an offset (degC, degF) is an *absolute*
+    temperature. Differences use the matching 'delta_' unit (delta_degC), and
+    so does any offset unit that is part of a compound unit such as J/degC.
+    """
+
     def __init__(self, value, unit, registry):
         if HAS_NUMPY and isinstance(value, list):
             self.value = np.array(value)
         else:
             self.value = value
         self.registry = registry
-        
+
         if isinstance(unit, str):
-            self._units = self._parse_unit_string(unit)
+            units = registry.parse_units(unit)
         elif isinstance(unit, dict):
-            self._units = unit.copy()
+            units = {u: e for u, e in unit.items() if e != 0}
         else:
-             raise TypeError("Unit must be a string or dictionary")
+            raise TypeError("Unit must be a string or dictionary")
 
-        # Validation deferred to usage or init? 
-        # For performance with many arrays, maybe validate once?
-        # Let's keep validation on init for safety
-        for u in self._units:
-            if u not in registry._units:
-                # Could be a prefixed unit not yet defined? 
-                # Be careful. If we use dynamic prefixes, we might fail here if not yet generated.
-                # But typically we generate quantity via registry, which should resolve it first.
-                 if not registry.resolve_unit(u):
-                     raise ValueError(f"Unknown unit: {u}")
-    
-    
-    def _parse_unit_string(self, unit_str):
-        """
-        Parse unit string like 'm/s^2', 'kg * m', 'm s^-1'.
-        Returns dict {unit: exponent}.
-        """
-        units = {}
-        # Simple parser:
-        # 1. Normalize: replace / with ' * ' and reverse exponent sign logic is hard in one pass?
-        # Better: Recursive descent or simple tokenizing.
-        #
-        # Let's support:
-        # Space or * means multiply
-        # / means divide
-        # ^ means power
-        
-        # Split by / to handle numerator / denominator
-        parts = unit_str.split('/')
-        numerator = parts[0]
-        denominators = parts[1:] if len(parts) > 1 else []
-        
-        def parse_term(term, sign=1):
-            # Split by * or space
-            term = term.strip()
-            if not term: return
-            
-            # Handle multiplication by * or space
-            # Be careful not to split 'km'
-            # We can replace * with space and split
-            subterms = term.replace('*', ' ').split()
-            for sub in subterms:
-                if '^' in sub:
-                     base, exp = sub.split('^')
-                     exp = float(exp) if '.' in exp else int(exp)
-                else:
-                     base, exp = sub, 1
-                
-                units[base] = units.get(base, 0) + sign * exp
+        for u in units:
+            if not registry.resolve_unit(u):
+                raise ValueError(f"Unknown unit: {u}")
 
-        parse_term(numerator, 1)
-        for d in denominators:
-             # If denominator has multiple terms like 's*kg', they are all in denominator?
-             # Standard: m/s*kg  -> (m/s)*kg? Or m/(s*kg)?
-             # Usually standard precedence: a/b*c -> (a/b)*c. 
-             # But a/(b c) is common in parsing.
-             # Let's assume / acts on the immediate next term, but usually 'm/s kg' means m * s^-1 * kg.
-             # If user writes m/(s kg), we need parens.
-             # My split('/') handles 'm / s / kg' -> m, s, kg (all negative).
-             # It does NOT handle 'm / (s kg)'.
-             # For this simple library, let's assume flat expression:
-             # m/s^2 means m * s^-2.
-             parse_term(d, -1)
-             
-        # Filter zeroes
-        return {u: e for u, e in units.items() if e != 0}
-    
+        if list(units.values()) != [1]:
+            compound = {}
+            for u, exp in units.items():
+                if registry.get_offset(u) != 0:
+                    u = registry.delta_unit(u)
+                compound[u] = compound.get(u, 0) + exp
+            units = {u: e for u, e in compound.items() if e != 0}
+        self._units = units
+
+    # --- Dimensional helpers ---
+
     def is_single_unit(self):
-        return len(self._units) == 1 and list(self._units.values())[0] == 1
-    
+        return list(self._units.values()) == [1]
+
+    def _is_absolute(self):
+        return self._offset() != 0
+
+    def _is_delta(self):
+        return self.is_single_unit() and self.registry.is_delta(next(iter(self._units)))
+
+    def _offset(self):
+        if self.is_single_unit():
+            return self.registry.get_offset(next(iter(self._units)))
+        return 0.0
+
+    def _factor(self):
+        return self.registry.reduce_units(self._units)[0]
+
+    def dimensions(self):
+        """Exponents of the base dimensions, e.g. {'meter': 1, 'second': -2}."""
+        return self.registry.reduce_units(self._units)[1]
+
+    def _check_dimensions(self, other):
+        dims, other_dims = self.dimensions(), other.dimensions()
+        if dims != other_dims:
+            raise ValueError(f"Incompatible dimensions: {dims} vs {other_dims}")
+
+    def _mixes_delta(self, other):
+        return (self._is_delta() and other._is_absolute()) or (
+            self._is_absolute() and other._is_delta())
+
+    def _base_value(self):
+        """Value in base units, with the offset applied."""
+        factor, offset = self._factor(), self._offset()
+        return _apply(lambda v, f: v * f + offset, self.value, factor)
+
+    def _value_in(self, target):
+        """Value expressed in the units of another Quantity."""
+        if self._units == target._units:
+            return self.value
+        self._check_dimensions(target)
+        if self._mixes_delta(target):
+            raise ValueError(
+                "Cannot convert between an absolute temperature and a temperature difference")
+        if self._offset() == target._offset():
+            ratio = self._factor() / target._factor()
+            return _apply(lambda v, r: v * r, self.value, ratio)
+        offset, factor = target._offset(), target._factor()
+        return _apply(lambda v, f: (v - offset) / f, self._base_value(), factor)
+
+    def _require_not_absolute(self, operation):
+        if self._is_absolute():
+            unit = next(iter(self._units))
+            raise ValueError(
+                f"Cannot {operation} an absolute temperature in {unit}: convert it with "
+                f".to('K'), or use '{self.registry.delta_unit(unit)}' for a difference")
+
+    def to(self, target_unit):
+        """Convert to other units, given as a string ('km/hr') or a dict."""
+        if not isinstance(target_unit, (str, dict)):
+            raise TypeError("Target unit must be string or dict")
+        target = Quantity(1, target_unit, self.registry)
+        value = self._value_in(target)
+        if value is self.value and hasattr(value, 'copy'):
+            value = value.copy()
+        return Quantity(value, target._units, self.registry)
+
+    # --- Numpy protocol ---
+
     def __array__(self):
         """Support for converting Quantity to numpy array (strips units)"""
         if HAS_NUMPY:
             return np.array(self.value)
         return list(self.value)
-    
+
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        """Handle numpy ufuncs (add, multiply, etc.)"""
-        if method != '__call__':
+        """Send numpy arithmetic and comparisons to the Quantity operators"""
+        if method != '__call__' or kwargs or ufunc.__name__ not in _UFUNC_METHODS:
             return NotImplemented
-            
-        # Separate inputs into quantities and numbers
-        args = []
-        unit_args = []
-        for inp in inputs:
-            if isinstance(inp, Quantity):
-                args.append(inp.value)
-                unit_args.append(inp)
-            else:
-                args.append(inp)
-                unit_args.append(None)
-        
-        # Determine resulting unit based on ufunc
-        # This is complex for general ufuncs, handling basic arithmetic only
-        if ufunc == np.add or ufunc == np.subtract:
-            # Check units match
-            u0 = unit_args[0]._units
-            u1 = unit_args[1]._units
-            if u0 != u1:
-                 # Try conversion? For now strict
-                 raise ValueError("Units must match for numpy addition/subtraction")
-            
-            result_val = ufunc(*args, **kwargs)
-            return Quantity(result_val, u0, self.registry)
-            
-        elif ufunc == np.multiply:
-            # Add units
-            u0 = unit_args[0]._units if unit_args[0] else {}
-            u1 = unit_args[1]._units if unit_args[1] else {}
-            
-            new_units = u0.copy()
-            for u, exp in u1.items():
-                new_units[u] = new_units.get(u, 0) + exp
-                if new_units[u] == 0:
-                    del new_units[u]
-            
-            result_val = ufunc(*args, **kwargs)
-            return Quantity(result_val, new_units, self.registry)
+        left, right = inputs
+        left_method, right_method = _UFUNC_METHODS[ufunc.__name__]
+        if isinstance(left, Quantity):
+            return getattr(left, left_method)(right)
+        return getattr(right, right_method)(left)
 
-        elif ufunc == np.true_divide:
-            # Sub units
-            u0 = unit_args[0]._units if unit_args[0] else {}
-            u1 = unit_args[1]._units if unit_args[1] else {}
-            
-            new_units = u0.copy()
-            for u, exp in u1.items():
-                new_units[u] = new_units.get(u, 0) - exp
-                if new_units[u] == 0:
-                    del new_units[u]
-            
-            result_val = ufunc(*args, **kwargs)
-            return Quantity(result_val, new_units, self.registry)
-
-        return NotImplemented
-
-    def to(self, target_unit_str):
-        # 1. Simple Single Unit Check (Affine)
-        if self.is_single_unit():
-             source_unit = list(self._units.keys())[0]
-             self.registry.resolve_unit(target_unit_str) # Ensure target exists/generated
-             
-             if target_unit_str in self.registry._units:
-                 base_src = self.registry.get_base_unit(source_unit)
-                 base_dst = self.registry.get_base_unit(target_unit_str)
-                 
-                 if base_src and base_dst and base_src == base_dst:
-                     f_src = self.registry.get_factor(source_unit)
-                     o_src = self.registry.get_offset(source_unit)
-                     f_dst = self.registry.get_factor(target_unit_str)
-                     o_dst = self.registry.get_offset(target_unit_str)
-                     
-                     # Support array operations
-                     # val * f may need special handling if list
-                     if isinstance(self.value, list):
-                         if HAS_NUMPY:
-                             val_arr = np.array(self.value)
-                             base_val = val_arr * f_src + o_src
-                             new_val = (base_val - o_dst) / f_dst
-                             # Return as list if input was list? Or keep as numpy? 
-                             # Let's keep consistent: if numpy installed, use it internally, 
-                             # but return type?
-                             # Regulate: if input list -> output list?
-                             new_val = new_val.tolist()
-                         else:
-                             # Manual list comprehension
-                             new_val = [((v * f_src + o_src) - o_dst) / f_dst for v in self.value]
-                     elif HAS_NUMPY and isinstance(self.value, np.ndarray):
-                         base_val = self.value * f_src + o_src
-                         new_val = (base_val - o_dst) / f_dst
-                     else:
-                        base_val = self.value * f_src + o_src
-                        new_val = (base_val - o_dst) / f_dst
-                     
-                     return Quantity(new_val, target_unit_str, self.registry)
-
-        # 2. General Dimensional Analysis (ignoring offsets)
-        
-        # Calculate base value (factors only)
-        # Handle Array/List
-        if isinstance(self.value, list):
-             base_value = np.array(self.value) if HAS_NUMPY else self.value[:] 
-        elif HAS_NUMPY and isinstance(self.value, np.ndarray):
-             base_value = self.value.copy()
-        else:
-             base_value = self.value
-             
-        # Source base units
-        base_units = {}
-        for u, exp in self._units.items():
-            factor = self.registry.get_factor(u)
-            base = self.registry.get_base_unit(u)
-            
-            # Apply factor
-            if isinstance(base_value, list) and not HAS_NUMPY:
-                base_value = [v * (factor ** exp) for v in base_value]
-            else:
-                base_value *= (factor ** exp)
-            
-            base_units[base] = base_units.get(base, 0) + exp
-
-        # Parse target units
-        # If string, parse it. If dict, use it.
-        if isinstance(target_unit_str, str):
-             # Try to resolve as atomic unit first?
-             if target_unit_str in self.registry._units or self.registry.resolve_unit(target_unit_str):
-                 target_units = {target_unit_str: 1}
-             else:
-                 # Complex string parsing
-                 target_units = self._parse_unit_string(target_unit_str)
-        elif isinstance(target_unit_str, dict):
-             target_units = target_unit_str
-        else:
-             raise TypeError("Target unit must be string or dict")
-
-        # Target base units
-        target_base_units = {}
-        target_factor_accum = 1.0
-        
-        for u, exp in target_units.items():
-            # Ensure target units exist
-            if u not in self.registry._units and not self.registry.resolve_unit(u):
-                 raise ValueError(f"Unknown target unit: {u}")
-            
-            base = self.registry.get_base_unit(u)
-            factor = self.registry.get_factor(u)
-            
-            target_factor_accum *= (factor ** exp)
-            target_base_units[base] = target_base_units.get(base, 0) + exp
-            
-        # Check dimensionality match
-        # Clean up zeroes
-        base_units = {k: v for k, v in base_units.items() if v != 0}
-        target_base_units = {k: v for k, v in target_base_units.items() if v != 0}
-        
-        if base_units != target_base_units:
-             raise ValueError(f"Incompatible dimensions: {base_units} vs {target_base_units}")
-        
-        # Convert base_value to target
-        # value_dst = value_base / target_factor
-        if isinstance(base_value, list) and not HAS_NUMPY:
-             new_value = [v / target_factor_accum for v in base_value]
-        else:
-             new_value = base_value / target_factor_accum
-        
-        if HAS_NUMPY and isinstance(new_value, np.ndarray) and isinstance(self.value, list):
-             new_value = new_value.tolist()
-
-        return Quantity(new_value, target_units, self.registry)
+    # --- Text ---
 
     def __str__(self):
         numerator = []
         denominator = []
-        
+
         for u, exp in sorted(self._units.items()):
-            if exp > 0:
-                if exp == 1:
-                    numerator.append(u)
-                else:
-                    numerator.append(f"{u}^{exp}")
-            else:
-                if abs(exp) == 1:
-                    denominator.append(u)
-                else:
-                    denominator.append(f"{u}^{abs(exp)}")
-        
-        if not numerator:
-            num_str = "1"
-        else:
-            num_str = " ".join(numerator)
-            
+            text = u if abs(exp) == 1 else f"{u}^{abs(exp)}"
+            (numerator if exp > 0 else denominator).append(text)
+
+        num_str = " ".join(numerator)
         if not denominator:
-            unit_part = num_str if numerator else ""
-            return f"{self.value} {unit_part}".strip()
-        
+            return f"{self.value} {num_str}".strip()
+
         den_str = " ".join(denominator)
         if len(denominator) > 1:
             den_str = f"({den_str})"
-            
-        return f"{self.value} {num_str}/{den_str}"
+        return f"{self.value} {num_str or '1'}/{den_str}"
 
     def __repr__(self):
         return f"<Quantity({self.value}, {self._units})>"
-    
-    def _add_sub(self, other, op_sign):
-        if not isinstance(other, Quantity):
-             raise TypeError("Operands must be Quantity instances")
 
-        if self._units == other._units:
-             if isinstance(self.value, list) and isinstance(other.value, list) and not HAS_NUMPY:
-                  # Manual list add
-                  if len(self.value) != len(other.value): raise ValueError("List lengths differ")
-                  if op_sign == 1:
-                      val = [a + b for a, b in zip(self.value, other.value)]
-                  else:
-                      val = [a - b for a, b in zip(self.value, other.value)]
-                  return Quantity(val, self._units, self.registry)
-             
-             if isinstance(self.value, list) and not isinstance(other.value, list) and not HAS_NUMPY:
-                  # Broadcast scalar other to list self
-                  if op_sign == 1:
-                      val = [a + other.value for a in self.value]
-                  else:
-                      val = [a - other.value for a in self.value]
-                  return Quantity(val, self._units, self.registry)
-
-             # Numpy or scalar
-             val = self.value + other.value if op_sign == 1 else self.value - other.value
-             return Quantity(val, self._units, self.registry)
-        
-        # Conversion path...
-        # Simplify: Convert other to base, then to self units (factors only)
-        
-        # 1. Other -> Base
-        other_conv = other.value
-        # For lists, this is painful heavily nested.
-        # Assume usage of Numpy for ease? Or implement robust list walker.
-        # For simplicity MVP: support Scalar mixed units, Vector matching units.
-        # If Vector mixed units, require Numpy?
-        
-        if (isinstance(self.value, list) or (HAS_NUMPY and isinstance(self.value, np.ndarray))) and self._units != other._units:
-             # Try to simply call .to() on 'other' to match self unit, then add values
-             # But 'to' only works for simple target strings currently.
-             # We need a proper 'to_units(dict)'?
-             pass 
-
-        # Fallback to scalar logic but applied to array?
-        # Let's rely on .to() if possible.
-        # Construct target unit string from self._units?
-        target_str = " ".join([k for k, v in self._units.items() if v==1]) # Very hacky, only simple unit support
-        try:
-             # Only works if self is simple single unit for now
-             if self.is_single_unit():
-                 converted_other = other.to(list(self._units.keys())[0])
-                 val = self.value + converted_other.value if op_sign == 1 else self.value - converted_other.value
-                 return Quantity(val, self._units, self.registry)
-        except:
-             pass
-        
-        raise NotImplementedError("Mixed unit arithmetic for Arrays/Complex units not fully implemented yet in this step.")
+    # --- Addition and subtraction ---
 
     def __add__(self, other):
-        return self._add_sub(other, 1)
+        if not isinstance(other, Quantity):
+            raise TypeError("Operands must be Quantity instances")
+        self._check_dimensions(other)
+        if other._is_absolute():
+            if self._is_absolute():
+                raise ValueError(
+                    "Cannot add two absolute temperatures; use a 'delta_' unit or K "
+                    "for the difference")
+            return other + self
+
+        value = _apply(lambda a, b: a + b, self.value, other._value_in(self._difference()))
+        return Quantity(value, self._units, self.registry)
 
     def __sub__(self, other):
-        return self._add_sub(other, -1)
+        if not isinstance(other, Quantity):
+            raise TypeError("Operands must be Quantity instances")
+        self._check_dimensions(other)
+        difference = self._difference()
+        if other._is_absolute():
+            if not self._is_absolute():
+                raise ValueError(
+                    "Cannot subtract an absolute temperature from a difference; "
+                    "convert both to the same scale first")
+            other_value, units = other._value_in(self), difference._units
+        else:
+            other_value, units = other._value_in(difference), self._units
+        value = _apply(lambda a, b: a - b, self.value, other_value)
+        return Quantity(value, units, self.registry)
+
+    def _difference(self):
+        """Unit in which differences of this quantity are measured."""
+        if self._is_absolute():
+            unit = self.registry.delta_unit(next(iter(self._units)))
+            return Quantity(1, {unit: 1}, self.registry)
+        return self
+
+    # numpy arrays and scalars on the left arrive here through __array_ufunc__
+    __radd__ = __add__
+
+    def __rsub__(self, other):
+        raise TypeError("Operands must be Quantity instances")
+
+    # --- Multiplication, division and powers ---
+
+    def _combine_units(self, other, sign):
+        units = self._units.copy()
+        for u, exp in other._units.items():
+            units[u] = units.get(u, 0) + sign * exp
+        return units
 
     def __mul__(self, other):
-        if isinstance(other, (int, float, list)) or (HAS_NUMPY and isinstance(other, np.ndarray)):
-             if isinstance(self.value, list) and isinstance(other, list):
-                 # Element wise mul? Python lists don't do that naturally.
-                 # User probably expects scalar mul or numpy-like behavior
-                 # [1,2] * 2 = [2,4].
-                 # [1,2] * [1,2] -> [1,4]?
-                 if not HAS_NUMPY:
-                      raise TypeError("Install Numpy for element-wise array operations")
-                 val = np.array(self.value) * np.array(other)
-                 if isinstance(self.value, list): val = val.tolist()
-                 return Quantity(val, self._units, self.registry)
-             
-             # Scalar mul
-             if HAS_NUMPY and isinstance(other, np.ndarray):
-                 return Quantity(self.value * other, self._units, self.registry)
-                 
-             if isinstance(self.value, list) and isinstance(other, (int, float)):
-                 # List * scalar -> new list
-                 return Quantity([v * other for v in self.value], self._units, self.registry)
-                 
-             return Quantity(self.value * other, self._units, self.registry)
-        
-        if isinstance(other, Quantity):
-            # Element wise value mul
-            if (isinstance(self.value, list) or (HAS_NUMPY and isinstance(self.value, np.ndarray))):
-                 if not HAS_NUMPY and isinstance(other.value, list):
-                     raise TypeError("Install Numpy for element-wise array operations")
-            
-            new_val = self.value * other.value # Works if both numpy, or scalar
-            new_units = self._units.copy()
-            for u, exp in other._units.items():
-                new_units[u] = new_units.get(u, 0) + exp
-                if new_units[u] == 0:
-                    del new_units[u]
-            return Quantity(new_val, new_units, self.registry)
-            
-        return NotImplemented
+        if _is_plain(other):
+            # Plain scaling must stay allowed: it is how 20 * reg.degC is built
+            other_value, units = other, self._units
+        elif isinstance(other, Quantity):
+            self._require_not_absolute("multiply")
+            other._require_not_absolute("multiply")
+            other_value, units = other.value, self._combine_units(other, 1)
+        else:
+            return NotImplemented
+        value = _apply(lambda a, b: a * b, self.value, other_value)
+        return Quantity(value, units, self.registry)
 
-    def __rmul__(self, other):
-        return self.__mul__(other)
-        
+    __rmul__ = __mul__
+
     def __truediv__(self, other):
-        if isinstance(other, (int, float, list)) or (HAS_NUMPY and isinstance(other, np.ndarray)):
-             if isinstance(self.value, list) and not HAS_NUMPY:
-                  if isinstance(other, list): raise TypeError("Install Numpy")
-                  return Quantity([v / other for v in self.value], self._units, self.registry)
-                  
-             return Quantity(self.value / other, self._units, self.registry)
-        
-        if isinstance(other, Quantity):
-            new_val = self.value / other.value
-            new_units = self._units.copy()
-            for u, exp in other._units.items():
-                new_units[u] = new_units.get(u, 0) - exp
-                if new_units[u] == 0:
-                    del new_units[u]
-            return Quantity(new_val, new_units, self.registry)
-
-        return NotImplemented
+        if _is_plain(other):
+            other_value, units = other, self._units
+        elif isinstance(other, Quantity):
+            self._require_not_absolute("divide")
+            other._require_not_absolute("divide by")
+            other_value, units = other.value, self._combine_units(other, -1)
+        else:
+            return NotImplemented
+        value = _apply(lambda a, b: a / b, self.value, other_value)
+        return Quantity(value, units, self.registry)
 
     def __rtruediv__(self, other):
-        if isinstance(other, (int, float, list)) or (HAS_NUMPY and isinstance(other, np.ndarray)):
-             if isinstance(self.value, list) and not HAS_NUMPY:
-                  return Quantity([other / v for v in self.value], {u: -e for u,e in self._units.items()}, self.registry)
-                  
-             new_val = other / self.value
-             new_units = {}
-             for u, exp in self._units.items():
-                 new_units[u] = -exp
-             return Quantity(new_val, new_units, self.registry)
-        return NotImplemented
-    
+        if not _is_plain(other):
+            return NotImplemented
+        self._require_not_absolute("divide by")
+        value = _apply(lambda a, b: a / b, other, self.value)
+        return Quantity(value, {u: -e for u, e in self._units.items()}, self.registry)
+
     def __pow__(self, power):
         if not isinstance(power, (int, float)):
-             raise TypeError("Power must be a number")
-        
-        # Support array power?
-        if isinstance(self.value, list) and not HAS_NUMPY:
-             new_val = [v ** power for v in self.value]
-        else:
-             new_val = self.value ** power
-             
-        new_units = {}
-        for u, exp in self._units.items():
-            new_units[u] = exp * power
-        return Quantity(new_val, new_units, self.registry)
+            raise TypeError("Power must be a number")
+        if power != 1:
+            self._require_not_absolute("raise to a power")
+        value = _apply(lambda v, p: v ** p, self.value, power)
+        return Quantity(value, {u: e * power for u, e in self._units.items()}, self.registry)
+
+    # --- Comparisons ---
+    # Element-wise for arrays. Plain numbers count as dimensionless.
+
+    def _comparable(self, other):
+        """Return other as a Quantity, or None if it is some unrelated type."""
+        if _is_plain(other):
+            return Quantity(other, {}, self.registry)
+        return other if isinstance(other, Quantity) else None
+
+    def _compare(self, func, other):
+        # Same units: compare the values as they are, without rounding
+        if self._units == other._units:
+            return _apply(func, self.value, other.value)
+        return _apply(func, self._base_value(), other._base_value())
+
+    def __eq__(self, other):
+        other = self._comparable(other)
+        if other is None:
+            return NotImplemented
+        if self.dimensions() != other.dimensions() or self._mixes_delta(other):
+            return False
+        return self._compare(_close, other)
+
+    def __ne__(self, other):
+        result = self.__eq__(other)
+        return result if result is NotImplemented else _not(result)
+
+    # Equality has a tolerance, so no hash can be consistent with it
+    __hash__ = None
+
+    def _order(self, func, other):
+        other = self._comparable(other)
+        if other is None:
+            return NotImplemented
+        self._check_dimensions(other)
+        if self._mixes_delta(other):
+            raise ValueError(
+                "Cannot compare an absolute temperature with a temperature difference")
+        return self._compare(func, other)
+
+    def __lt__(self, other):
+        return self._order(lambda a, b: (a < b) & _not(_close(a, b)), other)
+
+    def __le__(self, other):
+        return self._order(lambda a, b: (a < b) | _close(a, b), other)
+
+    def __gt__(self, other):
+        return self._order(lambda a, b: (a > b) & _not(_close(a, b)), other)
+
+    def __ge__(self, other):
+        return self._order(lambda a, b: (a > b) | _close(a, b), other)

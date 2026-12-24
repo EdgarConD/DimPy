@@ -3,7 +3,6 @@ from .quantity import Quantity
 class UnitRegistry:
     def __init__(self, autoload=True):
         self._units = {}
-        self._base_units = {}
         
         # SI Prefixes
         self._prefixes = {
@@ -18,105 +17,116 @@ class UnitRegistry:
             self.load_defaults()
 
     def load_defaults(self):
-        # Length
-        self.define('meter') # Full name for prefix matching
+        # The seven SI base dimensions
+        self.define('meter')
+        self.define('kg')
+        self.define('second')
+        self.define('ampere')
+        self.define('kelvin')
+        self.define('mole')
+        self.define('candela')
         self.alias('m', 'meter')
-        
-        # We can still explicitly define common ones if we want short aliases
+        self.alias('s', 'second')
+        self.alias('A', 'ampere')
+        self.alias('K', 'kelvin')
+        self.alias('mol', 'mole')
+        self.alias('cd', 'candela')
+
+        # Length
         self.define('inch', 'meter', 0.0254)
         self.define('ft', 'inch', 12)
         self.define('yd', 'ft', 3)
         self.define('mile', 'yd', 1760)
 
-        # Mass
-        self.define('gram') # Base for prefixes usually, though SI base is kg. 
-        # Registry handles 'kg' via prefix 'kilo' + 'gram' if 'gram' is base?
-        # But 'kg' is the base unit of mass in SI.
-        # Let's define 'gram' as base for our system to make 'milli-gram' work nicely.
+        # Mass (prefixes apply to the gram: 'milligram', 'kilogram')
+        self.define('gram', 'kg', 0.001)
         self.alias('g', 'gram')
-        
-        self.define('lb', 'gram', 453.59237)
+        self.define('lb', 'kg', 0.45359237)
         self.define('oz', 'lb', 1/16)
-        
-        # We need to manually alias 'kg' to 'kilogram' if we want short form to work with prefixes?
-        # Or just define 'kg' as 1000 g.
-        self.define('kg', 'gram', 1000)
 
         # Time
-        self.define('second')
-        self.alias('s', 'second')
         self.define('min', 's', 60)
         self.define('hr', 'min', 60)
         self.define('day', 'hr', 24)
-        
+
         # Temperature
-        self.define('kelvin')
-        self.alias('K', 'kelvin')
         self.define('celsius', 'kelvin', 1.0, 273.15)
         self.alias('degC', 'celsius')
         self.define('rankine', 'kelvin', 5/9, 0)
         self.alias('degR', 'rankine')
         self.define('fahrenheit', 'kelvin', 5/9, 255.37222222222222)
         self.alias('degF', 'fahrenheit')
-        # short aliases
         self.alias('C', 'celsius')
         self.alias('F', 'fahrenheit')
 
-        # Power/Energy
-        self.define('watt')
-        self.alias('W', 'watt')
-        self.define('joule')
-        self.alias('J', 'joule')
-        
-        # Force (simulated as base for simplicity in this architecture)
-        self.define('newton')
+        # Force, energy and power
+        self.define('newton', 'kg*m/s^2')
         self.alias('N', 'newton')
-        
+        self.define('joule', 'N*m')
+        self.alias('J', 'joule')
+        self.define('watt', 'J/s')
+        self.alias('W', 'watt')
+
         # Pressure
-        self.define('pascal')
+        self.define('pascal', 'N/m^2')
         self.alias('Pa', 'pascal')
         self.define('kPa', 'pascal', 1000)
-        self.define('mmHg', 'pascal', 133.3223684) # Standard
-        
+        self.define('mmHg', 'pascal', 133.3223684)
+
         # Volume
-        self.define('liter')
+        self.define('liter', 'm^3', 0.001)
         self.alias('L', 'liter')
         self.alias('l', 'liter')
-        
 
-
-        
-        # Angles
-        self.define('radian')
+        # Angles (dimensionless in SI)
+        self.define('radian', '')
         self.alias('rad', 'radian')
         self.define('degree', 'radian', 0.017453292519943295)
         self.alias('deg', 'degree')
 
     def define(self, unit_name, base_unit=None, factor=1.0, offset=0.0):
+        """
+        Define a unit.
+
+        Without base_unit it becomes a new base dimension. Otherwise base_unit
+        is any unit expression ('meter', 'kg*m/s^2', or '' for dimensionless)
+        and one unit_name equals factor * base_unit (+ offset).
+        """
         if base_unit is None:
-            self._units[unit_name] = {'base': unit_name, 'factor': 1.0, 'offset': 0.0}
-            self._base_units[unit_name] = unit_name
+            info = {'dims': {unit_name: 1}, 'factor': 1.0, 'offset': 0.0, 'delta': False}
         else:
-            if base_unit not in self._units:
-                 # Try to resolve base_unit if it's a prefix
-                 if not self.resolve_unit(base_unit):
-                     raise ValueError(f"Unknown base unit: {base_unit}")
-            
-            parent_info = self._units[base_unit]
-            self._units[unit_name] = {
-                'base': parent_info['base'],
-                'factor': factor * parent_info['factor'],
-                'offset': offset * parent_info['factor'] + parent_info['offset'] 
+            units = self.parse_units(base_unit)
+            for u in units:
+                if not self.resolve_unit(u):
+                    raise ValueError(f"Unknown base unit: {u}")
+
+            base_factor, dims = self.reduce_units(units)
+            # Offsets only carry over from a single unit (degC -> celsius)
+            parent = self._units[next(iter(units))] if list(units.values()) == [1] else {}
+            info = {
+                'dims': dims,
+                'factor': factor * base_factor,
+                'offset': offset * base_factor + parent.get('offset', 0.0),
+                'delta': parent.get('delta', False),
             }
-            
+        self._units[unit_name] = info
+        self._units.pop('delta_' + unit_name, None)  # Drop it if it is now stale
+
     def alias(self, alias_name, target_name):
         self.define(alias_name, target_name) # Factor 1, offset 0
 
     def resolve_unit(self, name):
-        """Try to resolve dynamic prefixes if unit missing"""
+        """Check that a unit exists, creating prefixed and 'delta_' units on demand"""
         if name in self._units:
             return True
-        
+
+        if name.startswith('delta_'):
+            parent = name[len('delta_'):]
+            if self.resolve_unit(parent) and self.get_offset(parent) != 0:
+                self._units[name] = dict(self._units[parent], offset=0.0, delta=True)
+                return True
+            return False
+
         # Check prefixes
         for prefix, mp in self._prefixes.items():
             if name.startswith(prefix):
@@ -126,6 +136,54 @@ class UnitRegistry:
                     self.define(name, base, mp)
                     return True
         return False
+
+    def delta_unit(self, name):
+        """Name of the unit for differences of an offset unit (degC -> delta_degC)"""
+        delta = 'delta_' + name
+        self.resolve_unit(delta)
+        return delta
+
+    def is_delta(self, name):
+        return self._units.get(name, {}).get('delta', False)
+
+    def reduce_units(self, units):
+        """
+        Reduce {unit: exponent} to base units, ignoring offsets.
+        Returns (factor, {base dimension: exponent}).
+        """
+        factor = 1.0
+        dims = {}
+        for u, exp in units.items():
+            info = self._units[u]
+            factor *= info['factor'] ** exp
+            for dim, dim_exp in info['dims'].items():
+                dims[dim] = dims.get(dim, 0) + dim_exp * exp
+        # Rounding hides float noise from fractional powers
+        dims = {d: round(e, 10) for d, e in dims.items()}
+        return factor, {d: e for d, e in dims.items() if e != 0}
+
+    def parse_units(self, unit_str):
+        """
+        Parse a unit string like 'm/s^2', 'kg * m' or 'm s^-1'.
+        Returns {unit: exponent}.
+
+        Space or * multiplies, ^ is a power, and everything after a / divides,
+        so 'J/kg K' is J/(kg K). Parentheses are not supported.
+        """
+        if unit_str in self._units:
+            return {unit_str: 1}
+
+        units = {}
+        for i, part in enumerate(unit_str.split('/')):
+            sign = 1 if i == 0 else -1
+            for term in part.replace('*', ' ').split():
+                if '^' in term:
+                    base, exp = term.split('^')
+                    exp = float(exp) if '.' in exp else int(exp)
+                else:
+                    base, exp = term, 1
+                units[base] = units.get(base, 0) + sign * exp
+        return {u: e for u, e in units.items() if e != 0}
 
     def parse(self, expression):
         """Parse a string expression like '10 km/hr' into a Quantity"""
@@ -144,13 +202,14 @@ class UnitRegistry:
         return self.Quantity(1, expression)
 
     def __getattr__(self, name):
+        # Private names are never units; copy and pickle probe for them before
+        # _units exists, which would recurse forever
+        if name.startswith('_'):
+            raise AttributeError(f"'UnitRegistry' object has no attribute '{name}'")
         if self.resolve_unit(name):
              return self.Quantity(1, name)
         raise AttributeError(f"'UnitRegistry' object has no attribute '{name}'")
     
-    def get_base_unit(self, unit_name):
-        return self._units.get(unit_name, {}).get('base')
-
     def get_factor(self, unit_name):
         return self._units.get(unit_name, {}).get('factor', 1.0)
     

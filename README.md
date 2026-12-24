@@ -7,6 +7,8 @@ A lightweight, flexible Python library for handling physical units, supporting a
 -   **Intuitive Syntax**: `10 * reg.km` or `reg.parse("10 km")`
 -   **Arithmetic**: Add, subtract, multiply, and divide quantities (`m/s`, `kg * m/s^2`).
 -   **Conversions**: Easily convert between compatible units (`val.to('km')`).
+-   **Dimensional Analysis**: Derived units are built on the SI base dimensions, so `N*m`, `J` and `W*s` are interchangeable, and mixing incompatible units raises an error.
+-   **Comparisons**: `1 * reg.m == 100 * reg.cm`, `<`, `>=`, etc.
 -   **SI Prefixes**: Automatically handles prefixes like `micro`, `giga`, `nano` (e.g. `micrometer`).
 -   **Numpy Support**: Seamlessly works with Numpy arrays for high-performance calculations on vectors.
 -   **Physical Constants**: Includes standard constants like Speed of Light ($c$), Gravity ($g_0$), etc.
@@ -45,7 +47,32 @@ print(lengths.to('cm'))     # [100., 200., 300.] centimeter
 from dimpy import constants
 energy = constants.h * constants.c / (500 * reg.nm)
 print(energy.to('J'))
+
+# 5. Derived Units
+print((1 * reg.N * reg.m).to('J'))    # 1.0 J
+print((1 * reg.L).to('m^3'))          # 0.001 m^3
+
+# 6. Your Own Units
+reg.define('bar', 'Pa', 1e5)
+reg.define('volt', 'W/A')
 ```
+
+### Temperature
+
+`degC` and `degF` are absolute temperatures. Differences use the matching
+`delta_` unit (or `K`):
+
+```python
+t = 20 * reg.degC
+print(t.to('K'))                      # 293.15 K
+print(t + 5 * reg.delta_degC)         # 25 degC
+print(30 * reg.degC - t)              # 10 delta_degC
+```
+
+Ambiguous operations raise a `ValueError`: adding two absolute temperatures, or
+multiplying or dividing by one. Convert to `K` first, or use the `delta_` unit,
+e.g. `reg.J / reg.delta_degC`. In a string such as `"4184 J/kg/degC"`, `degC` is
+always read as a difference.
 
 ## Project Structure
 
