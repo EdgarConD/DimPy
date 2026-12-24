@@ -1,6 +1,6 @@
 import pytest
 
-from dimpy import UnitRegistry
+from dimensa import UnitRegistry
 
 np = pytest.importorskip("numpy")
 # Older versions drop the units in series * unit

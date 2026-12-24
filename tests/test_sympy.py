@@ -1,6 +1,6 @@
 import pytest
 
-from dimpy import UnitRegistry
+from dimensa import UnitRegistry
 
 sp = pytest.importorskip("sympy")
 

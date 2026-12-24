@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from dimpy import UnitRegistry, UnitStrippedWarning
+from dimensa import UnitRegistry, UnitStrippedWarning
 
 
 @pytest.fixture

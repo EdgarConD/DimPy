@@ -3,7 +3,7 @@ import pickle
 
 import pytest
 
-from dimpy import UnitRegistry, constants
+from dimensa import UnitRegistry, constants
 
 
 @pytest.fixture

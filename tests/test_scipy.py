@@ -3,7 +3,7 @@ import pathlib
 
 import pytest
 
-from dimpy import UnitRegistry, UnitStrippedWarning
+from dimensa import UnitRegistry, UnitStrippedWarning
 
 np = pytest.importorskip("numpy")
 integrate = pytest.importorskip("scipy.integrate")

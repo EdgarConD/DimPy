@@ -1,4 +1,4 @@
-from dimpy import UnitRegistry
+from dimensa import UnitRegistry
 
 def solve_pump_problem():
     reg = UnitRegistry(autoload=True)

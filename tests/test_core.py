@@ -1,6 +1,6 @@
 import pytest
 import math
-from dimpy import UnitRegistry, constants
+from dimensa import UnitRegistry, constants
 
 # Check for numpy
 try:

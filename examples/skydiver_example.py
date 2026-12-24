@@ -1,5 +1,5 @@
 """
-Free fall with air drag, solved with SymPy, SciPy and DimPy.
+Free fall with air drag, solved with SymPy, SciPy and Dimensa.
 
 A 176 lb skydiver jumps from 1500 m and opens the parachute at 2500 ft.
 The drag area (drag coefficient * area) is 0.7 m^2 and the air density 1.2 kg/m^3.
@@ -12,7 +12,7 @@ import numpy as np
 import sympy as sp
 from scipy import integrate
 
-from dimpy import UnitRegistry, constants
+from dimensa import UnitRegistry, constants
 
 reg = UnitRegistry()
 

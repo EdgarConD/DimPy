@@ -1,168 +1,326 @@
-# DimPy
+<div align="center">
 
-A lightweight, flexible Python library for handling physical units, supporting arithmetic operations, dimensional analysis, and smart conversions.
+# Dimensa
+
+**Physical units for Python that catch your mistakes before they reach the result.**
+
+[![Tests](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml/badge.svg)](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
+
+**English** · [Español](https://github.com/EdgarConD/DimPy/blob/main/README.es.md)
+
+</div>
+
+```python
+from dimensa import UnitRegistry
+
+reg = UnitRegistry()
+
+speed = 10 * reg.km / (30 * reg.min)
+print(speed.to('m/s'))                   # 5.555555555555555 m/s
+
+force = 80 * reg.kg * (9.81 * reg.m / reg.s**2)
+print(f"{force.to('N'):.1f}")            # 784.8 N
+```
+
+Mix up the units and Dimensa stops you:
+
+```python
+try:
+    1 * reg.m + 1 * reg.s
+except ValueError as error:
+    print(error)  # Incompatible dimensions: {'meter': 1} vs {'second': 1}
+```
 
 ## Features
 
--   **Intuitive Syntax**: `10 * reg.km` or `reg.parse("10 km")`
--   **Arithmetic**: Add, subtract, multiply, and divide quantities (`m/s`, `kg * m/s^2`).
--   **Conversions**: Easily convert between compatible units (`val.to('km')`).
--   **Dimensional Analysis**: Derived units are built on the SI base dimensions, so `N*m`, `J` and `W*s` are interchangeable, and mixing incompatible units raises an error.
--   **Comparisons**: `1 * reg.m == 100 * reg.cm`, `<`, `>=`, etc.
--   **SI Prefixes**: Automatically handles prefixes like `micro`, `giga`, `nano` (e.g. `micrometer`).
--   **Numpy Support**: Seamlessly works with Numpy arrays for high-performance calculations on vectors.
--   **Physical Constants**: Includes standard constants like Speed of Light ($c$), Gravity ($g_0$), etc.
+| | |
+|---|---|
+| **Natural syntax** | `10 * reg.km` or `reg.parse("10 km/hr")` |
+| **Real dimensional analysis** | `N*m`, `J` and `W*s` are the same thing, because every unit is built on the SI base dimensions |
+| **Safe temperatures** | Absolute temperatures and differences are never confused |
+| **SI prefixes** | `reg.kilometer`, `reg.nm`, `reg.GW`, … |
+| **Your own units** | `reg.define('bar', 'Pa', 1e5)` |
+| **Works with your tools** | NumPy, pandas and SymPy keep the units; SciPy with a simple pattern |
+
+## Contents
+
+[Installation](#installation) ·
+[Basics](#basics) ·
+[Temperature](#temperature) ·
+[NumPy](#numpy) ·
+[pandas](#pandas) ·
+[SymPy](#sympy) ·
+[SciPy](#scipy) ·
+[Solved problems](#solved-problems) ·
+[Available units](#available-units) ·
+[Good to know](#good-to-know) ·
+[Development](#development)
 
 ## Installation
 
 ```bash
-pip install .
+pip install git+https://github.com/EdgarConD/DimPy
 ```
 
-## Usage
+It needs Python 3.8 or later, and installs NumPy.
+
+## Basics
+
+### Create and convert
 
 ```python
-from dimpy import UnitRegistry
+distance = 5 * reg.km
+print(f"{distance.to('mile'):.2f}")      # 3.11 mile
+print(distance.value)                    # 5
 
-# Initialize registry (loads default units)
-reg = UnitRegistry()
-
-# 1. Simple Quantity Creation
-distance = 10 * reg.km
-time = 0.5 * reg.hr
-speed = distance / time
-print(speed)                # 20.0 km / hr
-print(speed.to('m/s'))      # 5.555... m / s
-
-# 2. String Parsing
-q = reg.parse("50 kg * m / s^2")
-print(q)                    # 50.0 kg m/s^2
-print(q.to('N'))            # 50.0 N
-
-# 3. Array / Numpy Support
-lengths = [1, 2, 3] * reg.meter
-print(lengths.to('cm'))     # [100., 200., 300.] centimeter
-
-# 4. Physical Constants
-from dimpy import constants
-energy = constants.h * constants.c / (500 * reg.nm)
-print(energy.to('J'))
-
-# 5. Derived Units
-print((1 * reg.N * reg.m).to('J'))    # 1.0 J
-print((1 * reg.L).to('m^3'))          # 0.001 m^3
-
-# 6. Your Own Units
-reg.define('bar', 'Pa', 1e5)
-reg.define('volt', 'W/A')
+q = reg.parse("50 kg*m/s^2")
+print(q.to('N'))                         # 50.0 N
 ```
 
-### Unit Strings
+In a unit string, a space or `*` multiplies, `^` or `**` is a power, and
+parentheses group:
 
-Space or `*` multiplies, `^` or `**` is a power, and parentheses group:
-`"W/(m^2 K)"`, `"kg*m**2/s^3"`. Everything after a `/` divides, so `"J/kg K"` is
-the same as `"J/(kg K)"`.
+```python
+print(reg.parse("25 W/(m^2 K)"))         # 25.0 W/(K m^2)
+```
 
-### Numpy and Python Operators
+### Calculate
+
+Compatible units mix freely. The result of a sum uses the units on the left:
+
+```python
+print(1 * reg.m + 25 * reg.cm)           # 1.25 m
+print((2 * reg.N * (3 * reg.m)).to('J')) # 6.0 J
+print((9 * reg.m**2) ** 0.5)             # 3.0 m
+```
+
+### Compare
+
+```python
+print(1 * reg.m == 100 * reg.cm)         # True
+print(1 * reg.mile > 1 * reg.km)         # True
+```
+
+### Format
+
+```python
+print(f"{2 / 3 * reg.m:.2f}")            # 0.67 m
+print(f"{1234567 * reg.Pa:,.0f}")        # 1,234,567 Pa
+```
+
+### Define your own units
+
+```python
+reg.define('bar', 'Pa', 1e5)             # 1 bar = 100000 Pa
+reg.define('volt', 'W/A')                # From other units
+reg.define('dollar')                     # A new dimension
+
+print((2 * reg.bar).to('kPa'))           # 200.0 kPa
+price = 0.15 * reg.dollar / (reg.kW * reg.hr)
+print(f"{(price * (90 * reg.MJ)).to('dollar'):.2f}")  # 3.75 dollar
+```
+
+### Physical constants
+
+```python
+from dimensa import constants
+
+photon = constants.h * constants.c / (500 * reg.nm)
+print(f"{photon.to('J'):.3e}")           # 3.973e-19 J
+```
+
+| Constant | Meaning |
+|---|---|
+| `constants.c` | Speed of light |
+| `constants.G` | Gravitational constant |
+| `constants.g_0` | Standard gravity |
+| `constants.h` | Planck constant |
+| `constants.k_B` | Boltzmann constant |
+
+## Temperature
+
+`degC` and `degF` are absolute temperatures. A difference uses `delta_degC`,
+`delta_degF` or `K`:
+
+```python
+room = 20 * reg.degC
+print(room.to('K'))                      # 293.15 K
+print(room + 5 * reg.delta_degC)         # 25 degC
+print(30 * reg.degC - room)              # 10 delta_degC
+```
+
+Operations with no clear meaning raise an error instead of a wrong number:
+
+```python
+try:
+    room + 5 * reg.degC
+except ValueError:
+    print("Ambiguous!")                  # Ambiguous!
+```
+
+To multiply or divide, convert to `K` or use the difference unit, as in
+`reg.J / reg.delta_degC`. In a string such as `"4184 J/kg/degC"`, `degC` is
+always a difference.
+
+## NumPy
 
 ```python
 import numpy as np
+
 x = np.array([3.0, 4.0]) * reg.m
-print(np.sqrt(x ** 2))                # [3. 4.] m
-print(np.mean(x), np.sum(x))          # 3.5 m 7.0 m
-print(np.sin(90 * reg.deg))           # 1.0
-print(x[0], len(x), -x)               # 3.0 m 2 [-3. -4.] m
-print(f"{2 / 3 * reg.m:.2f}")         # 0.67 m
+print(x.to('cm'))                        # [300. 400.] cm
+print(np.sqrt(x**2))                     # [3. 4.] m
+print(np.mean(x))                        # 3.5 m
+print(np.var(x))                         # 0.25 m^2
+print(np.sin(90 * reg.deg))              # 1.0
+print(x[0])                              # 3.0 m
+print(x > 350 * reg.cm)                  # [False  True]
 ```
 
-Trigonometric functions, `exp` and `log` need dimensionless input. Numpy
-functions that DimPy does not support raise a `TypeError` instead of dropping the
-units; use `q.value` to drop them on purpose (`plt.bar`, for example, needs it).
+NumPy functions that Dimensa does not know raise a `TypeError`, so units are
+never lost in silence.
 
-Other libraries may still turn a quantity into a plain array. DimPy then emits a
-`UnitStrippedWarning`; avoid it with `q.to('m').value`, which also makes the unit
-explicit.
+## pandas
 
-### Pandas
-
-Multiply a `Series` or `DataFrame` by a unit. The result keeps the index, and
-`.value` gives the pandas object back:
+Multiply a column by its unit. The index is kept, and `.value` gives the pandas
+object back:
 
 ```python
 import pandas as pd
+
 df = pd.DataFrame({'dist_km': [10.0, 30.0], 'time_hr': [2.0, 3.0]})
 
 speed = df['dist_km'] * reg.km / (df['time_hr'] * reg.hr)
 df['speed_ms'] = speed.to('m/s').value
-print(df[speed > 2 * reg.m / reg.s])  # Only the second row
+
+fast = df[speed > 2 * reg.m / reg.s]     # Only the second row
+print(len(fast))                         # 1
 ```
 
--   Always store `.value` in a column. pandas columns cannot hold units, so
-    `df['x'] = q` and `pd.Series(q)` drop the unit (with a warning) and the index.
--   pandas 2.1 or later is needed. Older versions drop the unit in `series * unit`;
-    there, write the unit first (`reg.km * series`).
+Columns cannot hold units, so always store `.value` in them. pandas 2.1 or later
+is needed; in older versions, write the unit first: `reg.km * series`.
 
-### SymPy
+## SymPy
 
-Symbols can have units, and a formula evaluated with quantities checks its own
-dimensions:
+Symbols can have units:
 
 ```python
 import sympy as sp
-x, a = sp.symbols('x a', positive=True)
-print((x * reg.km).to('m'))           # 1000.0*x m
 
+x, a = sp.symbols('x a', positive=True)
+print((x * reg.km).to('m'))              # 1000.0*x m
+```
+
+And a formula evaluated with quantities checks its own dimensions:
+
+```python
 speed = sp.lambdify([x, a], sp.sqrt(2 * a * x))
 v = speed(5 * reg.m, 10 * reg.m / reg.s**2)
-print(f"{v.to('m/s'):.2f}")           # 10.00 m/s
+print(f"{v.to('m/s'):.2f}")              # 10.00 m/s
 ```
 
 To differentiate, integrate or solve, work on the expression (`q.value`) and
 multiply the result by its unit.
 
-### SciPy
+## SciPy
 
-SciPy only works with plain numbers. Use units inside your function and convert
-at the border:
+SciPy only understands plain numbers. Use units inside your function, and convert
+on the way in and out:
 
 ```python
 from scipy import integrate
 
-def force(position):                  # Spring of 20 N/cm
+def force(position):                     # A spring of 20 N/cm
     return (20 * reg.N / reg.cm * (position * reg.m)).to('N').value
 
-work = integrate.quad(force, 0, (10 * reg.cm).to('m').value)[0] * reg.J
-print(f"{work:.2f}")                  # 10.00 J
+joules, _ = integrate.quad(force, 0, (10 * reg.cm).to('m').value)
+print(f"{joules * reg.J:.2f}")           # 10.00 J
 ```
 
-`examples/skydiver_example.py` solves a complete problem with both libraries.
+If a library turns a quantity into plain numbers, you get a
+`UnitStrippedWarning`.
 
-### Temperature
+## Solved problems
 
-`degC` and `degF` are absolute temperatures. Differences use the matching
-`delta_` unit (or `K`):
+**Heating water.** How long does a 2 kW kettle take to heat 1.5 L of water from
+20 °C to 100 °C?
 
 ```python
-t = 20 * reg.degC
-print(t.to('K'))                      # 293.15 K
-print(t + 5 * reg.delta_degC)         # 25 degC
-print(30 * reg.degC - t)              # 10 delta_degC
+mass = 1.5 * reg.L * (1 * reg.kg / reg.L)
+heat = mass * reg.parse("4184 J/kg/degC") * (100 * reg.degC - 20 * reg.degC)
+time = heat / (2 * reg.kW)
+print(f"{heat.to('kJ'):.0f}")            # 502 kJ
+print(f"{time.to('min'):.1f}")           # 4.2 min
 ```
 
-Ambiguous operations raise a `ValueError`: adding two absolute temperatures, or
-multiplying or dividing by one. Convert to `K` first, or use the `delta_` unit,
-e.g. `reg.J / reg.delta_degC`. In a string such as `"4184 J/kg/degC"`, `degC` is
-always read as a difference.
+**Pump power.** Moving 40 L/min against 250 kPa, with an efficiency of 60 %:
 
-## Project Structure
+```python
+power = (40 * reg.L / reg.min) * (250 * reg.kPa) / 0.6
+print(f"{power.to('W'):.0f}")            # 278 W
+```
 
--   `dimpy/`: Core package code.
--   `examples/demo.py`: Demo script.
--   `examples/fluid_mechanics_example.py`: Example solution for a pump calculation.
--   `examples/heat_transfer_example.py`: Example solution for a heat transfer problem.
--   `examples/skydiver_example.py`: Free fall with drag, using SymPy and SciPy.
--   `tests/`: Test suite. Run it with `pip install -e ".[test]"` and `pytest`.
+**Orbital speed.** How fast does a satellite move 400 km above the Earth?
+
+```python
+earth_mass, radius = 5.972e24 * reg.kg, 6371 * reg.km + 400 * reg.km
+v = np.sqrt(constants.G * earth_mass / radius)
+print(f"{v.to('km/s'):.2f}")             # 7.67 km/s
+```
+
+Complete programs, in [`examples/`](https://github.com/EdgarConD/DimPy/tree/main/examples):
+
+| Example | Problem |
+|---|---|
+| `demo.py` | A quick tour |
+| `fluid_mechanics_example.py` | Motor power of a pump |
+| `heat_transfer_example.py` | Heat flux at the bottom of a pan |
+| `skydiver_example.py` | Free fall with air drag, using SymPy and SciPy, checked against the exact solution |
+
+## Available units
+
+| Quantity | Units |
+|---|---|
+| Length | `m` `meter` `inch` `ft` `yd` `mile` |
+| Mass | `kg` `g` `gram` `lb` `oz` |
+| Time | `s` `second` `min` `hr` `day` |
+| Temperature | `K` `kelvin` `degC` `celsius` `degF` `fahrenheit` `degR` `rankine` |
+| Electric current | `A` `ampere` |
+| Amount of substance | `mol` `mole` |
+| Luminous intensity | `cd` `candela` |
+| Force | `N` `newton` |
+| Energy | `J` `joule` |
+| Power | `W` `watt` |
+| Pressure | `Pa` `pascal` `kPa` `mmHg` |
+| Volume | `L` `l` `liter` |
+| Angle | `rad` `radian` `deg` `degree` |
+
+All of them accept SI prefixes, short (`k`, `m`, `u`, `n`, …) or long (`kilo`,
+`milli`, `micro`, `nano`, …): `reg.mL`, `reg.kilowatt`, `reg.um`.
+
+## Good to know
+
+- **Everything after a `/` divides:** `"J/kg K"` means `J/(kg K)`. Use
+  parentheses if in doubt.
+- **Angles are dimensionless**, as in the SI, so `rad/s` and `1/s` are compatible.
+- **Equality allows for rounding error**, so `3 * reg.ft == 1 * reg.yd`. For that
+  reason, quantities cannot be dictionary keys.
+- **`plt.plot` and `plt.scatter` accept quantities** with a warning. `plt.bar`
+  needs `q.value`.
+
+## Development
+
+```bash
+git clone https://github.com/EdgarConD/DimPy
+cd DimPy
+pip install -e ".[test]"
+pytest
+```
+
+The tests also run every example in this README and check its output.
 
 ## License
 
-MIT
+[MIT](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
