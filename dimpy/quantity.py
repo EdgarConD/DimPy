@@ -11,21 +11,6 @@ except ImportError:
 # conversion factors does not make e.g. 3 ft differ from 1 yd.
 _REL_TOL = 1e-12
 
-# ufunc name -> (method on the left operand, method on the right operand)
-_UFUNC_METHODS = {
-    'add': ('__add__', '__radd__'),
-    'subtract': ('__sub__', '__rsub__'),
-    'multiply': ('__mul__', '__rmul__'),
-    'divide': ('__truediv__', '__rtruediv__'),
-    'true_divide': ('__truediv__', '__rtruediv__'),
-    'equal': ('__eq__', '__eq__'),
-    'not_equal': ('__ne__', '__ne__'),
-    'less': ('__lt__', '__gt__'),
-    'less_equal': ('__le__', '__ge__'),
-    'greater': ('__gt__', '__lt__'),
-    'greater_equal': ('__ge__', '__le__'),
-}
-
 
 def _is_plain(value):
     """True for unitless operands: numbers, lists and numpy arrays."""
@@ -102,7 +87,8 @@ class Quantity:
                     u = registry.delta_unit(u)
                 compound[u] = compound.get(u, 0) + exp
             units = {u: e for u, e in compound.items() if e != 0}
-        self._units = units
+        # Whole exponents as int: the square root of m^4 is m^2, not m^2.0
+        self._units = {u: int(e) if e == int(e) else e for u, e in units.items()}
 
     # --- Dimensional helpers ---
 
@@ -172,27 +158,59 @@ class Quantity:
             value = value.copy()
         return Quantity(value, target._units, self.registry)
 
-    # --- Numpy protocol ---
+    # --- Numpy protocol (only used when numpy is installed) ---
 
-    def __array__(self):
+    def __array__(self, dtype=None, copy=None):
         """Support for converting Quantity to numpy array (strips units)"""
-        if HAS_NUMPY:
-            return np.array(self.value)
-        return list(self.value)
+        return np.array(self.value, dtype=dtype)
+
+    @property
+    def shape(self):
+        return np.shape(self.value)
+
+    @property
+    def ndim(self):
+        return np.ndim(self.value)
+
+    @property
+    def size(self):
+        return np.size(self.value)
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        """Send numpy arithmetic and comparisons to the Quantity operators"""
-        if method != '__call__' or kwargs or ufunc.__name__ not in _UFUNC_METHODS:
-            return NotImplemented
-        left, right = inputs
-        left_method, right_method = _UFUNC_METHODS[ufunc.__name__]
-        if isinstance(left, Quantity):
-            return getattr(left, left_method)(right)
-        return getattr(right, right_method)(left)
+        from ._numpy import array_ufunc
+        return array_ufunc(ufunc, method, inputs, kwargs)
+
+    def __array_function__(self, func, types, args, kwargs):
+        from ._numpy import array_function
+        return array_function(func, args, kwargs)
+
+    # --- Container and number protocols ---
+
+    def __len__(self):
+        return len(self.value)
+
+    def __getitem__(self, key):
+        return Quantity(self.value[key], self._units, self.registry)
+
+    def __iter__(self):
+        return (Quantity(v, self._units, self.registry) for v in iter(self.value))
+
+    def __bool__(self):
+        # Needed because __len__ would otherwise decide it, and scalars have none
+        return bool(self._base_value() if self._is_absolute() else self.value)
+
+    def __float__(self):
+        return float(self._dimensionless_value())
+
+    def _dimensionless_value(self):
+        """Plain value of a dimensionless quantity (angles in radians)."""
+        if self.dimensions():
+            raise TypeError(f"Expected a dimensionless quantity, got units of {self._unit_str()}")
+        return self._base_value() if self._units else self.value
 
     # --- Text ---
 
-    def __str__(self):
+    def _unit_str(self):
         numerator = []
         denominator = []
 
@@ -202,21 +220,43 @@ class Quantity:
 
         num_str = " ".join(numerator)
         if not denominator:
-            return f"{self.value} {num_str}".strip()
+            return num_str
 
         den_str = " ".join(denominator)
         if len(denominator) > 1:
             den_str = f"({den_str})"
-        return f"{self.value} {num_str or '1'}/{den_str}"
+        return f"{num_str or '1'}/{den_str}"
+
+    def __str__(self):
+        return f"{self.value} {self._unit_str()}".strip()
+
+    def __format__(self, spec):
+        """Apply the format spec to the value: f"{q:.2f}" -> '1.23 m'"""
+        if not spec:
+            return str(self)
+        if HAS_NUMPY and isinstance(self.value, np.ndarray):
+            text = np.array2string(self.value, formatter={'all': lambda v: format(v, spec)})
+        elif isinstance(self.value, list):
+            text = "[" + ", ".join(format(v, spec) for v in self.value) + "]"
+        else:
+            text = format(self.value, spec)
+        return f"{text} {self._unit_str()}".strip()
 
     def __repr__(self):
         return f"<Quantity({self.value}, {self._units})>"
 
     # --- Addition and subtraction ---
 
+    def _operand(self, other):
+        """Return other as a Quantity. Plain numbers only match dimensionless ones."""
+        if isinstance(other, Quantity):
+            return other
+        if _is_plain(other) and not self.dimensions():
+            return Quantity(other, {}, self.registry)
+        raise TypeError("Operands must be Quantity instances")
+
     def __add__(self, other):
-        if not isinstance(other, Quantity):
-            raise TypeError("Operands must be Quantity instances")
+        other = self._operand(other)
         self._check_dimensions(other)
         if other._is_absolute():
             if self._is_absolute():
@@ -229,8 +269,7 @@ class Quantity:
         return Quantity(value, self._units, self.registry)
 
     def __sub__(self, other):
-        if not isinstance(other, Quantity):
-            raise TypeError("Operands must be Quantity instances")
+        other = self._operand(other)
         self._check_dimensions(other)
         difference = self._difference()
         if other._is_absolute():
@@ -251,11 +290,33 @@ class Quantity:
             return Quantity(1, {unit: 1}, self.registry)
         return self
 
-    # numpy arrays and scalars on the left arrive here through __array_ufunc__
-    __radd__ = __add__
+    def __radd__(self, other):
+        if isinstance(other, numbers.Number) and other == 0:
+            return self  # The start value of the built-in sum()
+        return self + other
 
     def __rsub__(self, other):
-        raise TypeError("Operands must be Quantity instances")
+        return self._operand(other) - self
+
+    def __neg__(self):
+        return self * -1
+
+    def __pos__(self):
+        return self
+
+    def __abs__(self):
+        self._require_not_absolute("take the absolute value of")
+        return self._map(abs)
+
+    def __round__(self, ndigits=None):
+        if HAS_NUMPY and isinstance(self.value, np.ndarray):
+            return self._map(lambda v: np.round(v, ndigits or 0))
+        return self._map(lambda v: round(v, ndigits))
+
+    def _map(self, func):
+        """Apply func to the value, element by element for plain lists."""
+        value = [func(v) for v in self.value] if isinstance(self.value, list) else func(self.value)
+        return Quantity(value, self._units, self.registry)
 
     # --- Multiplication, division and powers ---
 
@@ -300,7 +361,7 @@ class Quantity:
         return Quantity(value, {u: -e for u, e in self._units.items()}, self.registry)
 
     def __pow__(self, power):
-        if not isinstance(power, (int, float)):
+        if not isinstance(power, numbers.Real):
             raise TypeError("Power must be a number")
         if power != 1:
             self._require_not_absolute("raise to a power")

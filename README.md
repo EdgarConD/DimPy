@@ -57,6 +57,28 @@ reg.define('bar', 'Pa', 1e5)
 reg.define('volt', 'W/A')
 ```
 
+### Unit Strings
+
+Space or `*` multiplies, `^` or `**` is a power, and parentheses group:
+`"W/(m^2 K)"`, `"kg*m**2/s^3"`. Everything after a `/` divides, so `"J/kg K"` is
+the same as `"J/(kg K)"`.
+
+### Numpy and Python Operators
+
+```python
+import numpy as np
+x = np.array([3.0, 4.0]) * reg.m
+print(np.sqrt(x ** 2))                # [3. 4.] m
+print(np.mean(x), np.sum(x))          # 3.5 m 7.0 m
+print(np.sin(90 * reg.deg))           # 1.0
+print(x[0], len(x), -x)               # 3.0 m 2 [-3. -4.] m
+print(f"{2 / 3 * reg.m:.2f}")         # 0.67 m
+```
+
+Trigonometric functions, `exp` and `log` need dimensionless input. Numpy
+functions that DimPy does not support raise a `TypeError` instead of dropping the
+units; use `q.value` to drop them on purpose (`plt.bar`, for example, needs it).
+
 ### Temperature
 
 `degC` and `degF` are absolute temperatures. Differences use the matching

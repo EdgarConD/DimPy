@@ -1,4 +1,18 @@
+import re
+
 from .quantity import Quantity
+
+_NUMBER = re.compile(r'[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?')
+
+_UNIT_TOKEN = re.compile(r'''
+    \s*(?:
+        (?:\*\*|\^)\s*(?P<power>[-+]?(?:\d+\.?\d*|\.\d+)(?![\w.])
+                       |\(\s*[-+]?(?:\d+\.?\d*|\.\d+)\s*\))
+        |(?P<symbol>[*/()])
+        |(?P<one>1)(?![\w.])
+        |(?P<name>[^\s*/^()\d.][^\s*/^()]*)
+    )
+''', re.VERBOSE)
 
 class UnitRegistry:
     def __init__(self, autoload=True):
@@ -164,41 +178,84 @@ class UnitRegistry:
 
     def parse_units(self, unit_str):
         """
-        Parse a unit string like 'm/s^2', 'kg * m' or 'm s^-1'.
+        Parse a unit string like 'm/s^2', 'W/(m^2 K)' or 'kg * m**2 s^-1'.
         Returns {unit: exponent}.
 
-        Space or * multiplies, ^ is a power, and everything after a / divides,
-        so 'J/kg K' is J/(kg K). Parentheses are not supported.
+        Space or * multiplies, ^ or ** is a power, and everything after a /
+        divides, up to the end of its parentheses: 'J/kg K' is J/(kg K).
         """
         if unit_str in self._units:
             return {unit_str: 1}
 
-        units = {}
-        for i, part in enumerate(unit_str.split('/')):
-            sign = 1 if i == 0 else -1
-            for term in part.replace('*', ' ').split():
-                if '^' in term:
-                    base, exp = term.split('^')
-                    exp = float(exp) if '.' in exp else int(exp)
-                else:
-                    base, exp = term, 1
-                units[base] = units.get(base, 0) + sign * exp
-        return {u: e for u, e in units.items() if e != 0}
+        def fail(reason):
+            raise ValueError(f"Cannot parse unit '{unit_str}': {reason}")
+
+        # One [units, sign, last factor] per open parenthesis. The last factor
+        # is kept apart until we know whether a power follows it.
+        stack = [[{}, 1, None]]
+        pending = False  # An operator is waiting for its right operand
+
+        def flush():
+            group = stack[-1]
+            units, sign, factor = group
+            for u, exp in (factor or {}).items():
+                units[u] = units.get(u, 0) + sign * exp
+            group[2] = None
+
+        pos, text = 0, unit_str.rstrip()
+        while pos < len(text):
+            match = _UNIT_TOKEN.match(text, pos)
+            if not match:
+                fail(f"unexpected '{text[pos:].strip()}'")
+            pos = match.end()
+            kind, token = match.lastgroup, match.group(match.lastgroup)
+            group = stack[-1]
+
+            if kind == 'power':
+                if group[2] is None or pending:
+                    fail("a power needs a unit before it")
+                token = token.strip('() ')
+                power = float(token) if '.' in token else int(token)
+                group[2] = {u: exp * power for u, exp in group[2].items()}
+                flush()
+            elif kind in ('name', 'one'):
+                flush()
+                group[2] = {token: 1} if kind == 'name' else {}
+                pending = False
+            elif token == '(':
+                flush()
+                stack.append([{}, 1, None])
+                pending = True
+            elif token == ')':
+                if len(stack) == 1:
+                    fail("unbalanced ')'")
+                if pending:
+                    fail("missing unit before ')'")
+                flush()
+                units = stack.pop()[0]
+                stack[-1][2] = units
+            else:
+                # Only a leading / may lack a left operand, as in '5 /s'
+                if pending or (token == '*' and group[2] is None and not group[0]):
+                    fail(f"unexpected '{token}'")
+                flush()
+                if token == '/':
+                    group[1] = -1
+                pending = True
+
+        if len(stack) > 1:
+            fail("unbalanced '('")
+        if pending:
+            fail("missing unit at the end")
+        flush()
+        return {u: e for u, e in stack[0][0].items() if e != 0}
 
     def parse(self, expression):
-        """Parse a string expression like '10 km/hr' into a Quantity"""
-        import re
+        """Parse a string like '10 km/hr' into a Quantity. The number defaults to 1."""
         expression = expression.strip()
-        match = re.match(r'^([-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?)\s*(.*)$', expression)
+        match = _NUMBER.match(expression)
         if match:
-            value_str = match.group(1)
-            unit_str = match.group(3)
-            return self.Quantity(float(value_str), unit_str)
-        
-        # If no number found, maybe just units? e.g. "m/s" -> 1 m/s
-        # Or maybe "kg" -> 1 kg
-        # Let's try to assume value 1 if no number at start?
-        # But 'm' matches the regex? No, 'm' start with letter.
+            return self.Quantity(float(match.group()), expression[match.end():].strip())
         return self.Quantity(1, expression)
 
     def __getattr__(self, name):
