@@ -5,7 +5,7 @@ A lightweight, flexible Python library for handling physical units, supporting a
 ## Features
 
 -   **Intuitive Syntax**: `10 * reg.km` or `reg.parse("10 km")`
--   **Arithmetic**: Add, substract, multiply, and divide quantities (`m/s`, `kg * m/s^2`).
+-   **Arithmetic**: Add, subtract, multiply, and divide quantities (`m/s`, `kg * m/s^2`).
 -   **Conversions**: Easily convert between compatible units (`val.to('km')`).
 -   **SI Prefixes**: Automatically handles prefixes like `micro`, `giga`, `nano` (e.g. `micrometer`).
 -   **Numpy Support**: Seamlessly works with Numpy arrays for high-performance calculations on vectors.
