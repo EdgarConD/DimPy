@@ -12,6 +12,7 @@ except ImportError:
 # Relative tolerance for comparisons, so that float rounding inside the
 # conversion factors does not make e.g. 3 ft differ from 1 yd.
 _REL_TOL = 1e-12
+_SCALE = 1 + _REL_TOL
 
 
 class UnitStrippedWarning(UserWarning):
@@ -28,6 +29,10 @@ def _is_pandas(value):
     """True for a Series, DataFrame or Index, without importing pandas."""
     pd = sys.modules.get('pandas')
     return pd is not None and isinstance(value, (pd.Series, pd.DataFrame, pd.Index))
+
+
+def _is_array(value):
+    return (HAS_NUMPY and isinstance(value, np.ndarray)) or _is_pandas(value)
 
 
 def _has_objects(value):
@@ -70,30 +75,33 @@ def _close(a, b):
             return False
         ratio = sp.simplify(a / b)
         return bool(ratio.is_number and abs(ratio - 1) <= _REL_TOL)
-    if _is_pandas(a) or _is_pandas(b):
-        # np.isclose would drop the index
-        return (a == b) | (abs(a - b) <= _REL_TOL * np.minimum(abs(a), abs(b)))
-    if HAS_NUMPY and (isinstance(a, np.ndarray) or isinstance(b, np.ndarray)):
-        return np.isclose(a, b, rtol=_REL_TOL, atol=0.0)
-    return bool(a == b or abs(a - b) <= _REL_TOL * min(abs(a), abs(b)))
+    if _is_array(a) or _is_array(b):
+        if np.iscomplexobj(a) or np.iscomplexobj(b):
+            return np.isclose(a, b, rtol=_REL_TOL, atol=0.0)
+        # The same as _less_equal both ways, sharing the products
+        a_up, b_up = a * _SCALE, b * _SCALE
+        return ((a <= b_up) | (a_up <= b)) & ((b <= a_up) | (b_up <= a))
+    # Strictly less, or -inf would be close to inf
+    return bool(a == b or abs(a - b) < _REL_TOL * min(abs(a), abs(b)))
 
 
 def _less(a, b):
     if _is_sympy(a) or _is_sympy(b):
         return False if _close(a, b) else a < b
-    return (a < b) & _not(_close(a, b))
+    # Scaling up covers both signs: it matters for a if positive, for b if negative
+    return (a * _SCALE < b) & (a < b * _SCALE)
 
 
 def _less_equal(a, b):
     if _is_sympy(a) or _is_sympy(b):
         return True if _close(a, b) else a <= b
-    return (a < b) | _close(a, b)
+    return (a <= b * _SCALE) | (a * _SCALE <= b)
 
 
 def _not(value):
     if isinstance(value, list):
         return [not v for v in value]
-    if _is_pandas(value) or (HAS_NUMPY and isinstance(value, np.ndarray)):
+    if _is_array(value):
         return ~value
     return not value
 
@@ -124,26 +132,10 @@ class Quantity:
             self.value = value
         self.registry = registry
 
-        if isinstance(unit, str):
-            units = registry.parse_units(unit)
-        elif isinstance(unit, dict):
-            units = {u: e for u, e in unit.items() if e != 0}
-        else:
+        if not isinstance(unit, (str, dict)):
             raise TypeError("Unit must be a string or dictionary")
-
-        for u in units:
-            if not registry.resolve_unit(u):
-                raise ValueError(f"Unknown unit: {u}")
-
-        if list(units.values()) != [1]:
-            compound = {}
-            for u, exp in units.items():
-                if registry.get_offset(u) != 0:
-                    u = registry.delta_unit(u)
-                compound[u] = compound.get(u, 0) + exp
-            units = {u: e for u, e in compound.items() if e != 0}
-        # Whole exponents as int: the square root of m^4 is m^2, not m^2.0
-        self._units = {u: int(e) if e == int(e) else e for u, e in units.items()}
+        # Shared between quantities: never modify it in place
+        self._units = registry.normalize_units(unit)
 
     # --- Dimensional helpers ---
 
@@ -154,22 +146,21 @@ class Quantity:
         return self._offset() != 0
 
     def _is_delta(self):
-        return self.is_single_unit() and self.registry.is_delta(next(iter(self._units)))
+        return self.registry.unit_info(self._units).delta
 
     def _offset(self):
-        if self.is_single_unit():
-            return self.registry.get_offset(next(iter(self._units)))
-        return 0.0
+        return self.registry.unit_info(self._units).offset
 
     def _factor(self):
-        return self.registry.reduce_units(self._units)[0]
+        return self.registry.unit_info(self._units).factor
 
     def dimensions(self):
         """Exponents of the base dimensions, e.g. {'meter': 1, 'second': -2}."""
-        return self.registry.reduce_units(self._units)[1]
+        return dict(self.registry.unit_info(self._units).dims)
 
     def _check_dimensions(self, other):
-        dims, other_dims = self.dimensions(), other.dimensions()
+        dims = self.registry.unit_info(self._units).dims
+        other_dims = other.registry.unit_info(other._units).dims
         if dims != other_dims:
             raise ValueError(f"Incompatible dimensions: {dims} vs {other_dims}")
 
@@ -449,7 +440,10 @@ class Quantity:
         # Same units: compare the values as they are, without rounding
         if self._units == other._units:
             return _apply(func, self.value, other.value)
-        return _apply(func, self._base_value(), other._base_value())
+        if self._is_absolute() or other._is_absolute():
+            # From absolute zero, so that the tolerance also works around 0 degC
+            return _apply(func, self._base_value(), other._base_value())
+        return _apply(func, self.value, other._value_in(self))
 
     def __eq__(self, other):
         other = self._comparable(other)
