@@ -4,11 +4,11 @@
 
 **Physical units for Python that catch your mistakes before they reach the result.**
 
-[![Tests](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml/badge.svg)](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml)
+[![Tests](https://github.com/EdgarConD/Dimensa/actions/workflows/tests.yml/badge.svg)](https://github.com/EdgarConD/Dimensa/actions/workflows/tests.yml)
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/EdgarConD/Dimensa/blob/main/LICENSE)
 
-**English** · [Español](https://github.com/EdgarConD/DimPy/blob/main/README.es.md)
+**English** · [Español](https://github.com/EdgarConD/Dimensa/blob/main/README.es.md)
 
 </div>
 
@@ -64,7 +64,7 @@ except ValueError as error:
 ## Installation
 
 ```bash
-pip install git+https://github.com/EdgarConD/DimPy
+pip install git+https://github.com/EdgarConD/Dimensa
 ```
 
 It needs Python 3.8 or later, and installs NumPy.
@@ -202,7 +202,7 @@ The **MCP server** offers the tools `calculate`, `convert` and `list_units` to a
 compatible assistant. It needs Python 3.10 or later. In Claude Code:
 
 ```bash
-pip install "dimensa[mcp] @ git+https://github.com/EdgarConD/DimPy"
+pip install "dimensa[mcp] @ git+https://github.com/EdgarConD/Dimensa"
 claude mcp add dimensa -- dimensa-mcp
 ```
 
@@ -350,7 +350,7 @@ v = np.sqrt(constants.G * earth_mass / radius)
 print(f"{v.to('km/s'):.2f}")             # 7.67 km/s
 ```
 
-Complete programs, in [`examples/`](https://github.com/EdgarConD/DimPy/tree/main/examples):
+Complete programs, in [`examples/`](https://github.com/EdgarConD/Dimensa/tree/main/examples):
 
 | Example | Problem |
 |---|---|
@@ -409,8 +409,8 @@ Volumes are US units, `hp` is mechanical, `cv` is metric horsepower and `cal` is
 ## Development
 
 ```bash
-git clone https://github.com/EdgarConD/DimPy
-cd DimPy
+git clone https://github.com/EdgarConD/Dimensa
+cd Dimensa
 pip install -e ".[test]"
 pytest
 ```
@@ -419,4 +419,4 @@ The tests also run every example in this README and check its output.
 
 ## License
 
-[MIT](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
+[MIT](https://github.com/EdgarConD/Dimensa/blob/main/LICENSE)

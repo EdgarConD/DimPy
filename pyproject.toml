@@ -29,8 +29,8 @@ dimensa = "dimensa.__main__:main"
 dimensa-mcp = "dimensa.mcp_server:main"
 
 [project.urls]
-"Homepage" = "https://github.com/EdgarConD/DimPy"
-"Bug Tracker" = "https://github.com/EdgarConD/DimPy/issues"
+"Homepage" = "https://github.com/EdgarConD/Dimensa"
+"Bug Tracker" = "https://github.com/EdgarConD/Dimensa/issues"
 
 [tool.setuptools]
 packages = ["dimensa"]
