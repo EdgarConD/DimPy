@@ -1,4 +1,5 @@
 import numbers
+import sys
 
 try:
     import numpy as np
@@ -12,10 +13,23 @@ except ImportError:
 _REL_TOL = 1e-12
 
 
+def _is_pandas(value):
+    """True for a Series, DataFrame or Index, without importing pandas."""
+    pd = sys.modules.get('pandas')
+    return pd is not None and isinstance(value, (pd.Series, pd.DataFrame, pd.Index))
+
+
+def _has_objects(value):
+    """True if a pandas object holds Python objects, such as Quantity instances."""
+    dtypes = value.dtypes if value.ndim == 2 else [value.dtype]
+    return any(dtype == object for dtype in dtypes)
+
+
 def _is_plain(value):
-    """True for unitless operands: numbers, lists and numpy arrays."""
-    return isinstance(value, (numbers.Number, list)) or (
-        HAS_NUMPY and isinstance(value, np.ndarray))
+    """True for unitless operands: numbers, lists, numpy arrays and pandas objects."""
+    return (isinstance(value, (numbers.Number, list))
+            or (HAS_NUMPY and isinstance(value, np.ndarray))
+            or (_is_pandas(value) and not _has_objects(value)))
 
 
 def _apply(func, a, b):
@@ -36,6 +50,9 @@ def _apply(func, a, b):
 
 
 def _close(a, b):
+    if _is_pandas(a) or _is_pandas(b):
+        # np.isclose would drop the index
+        return (a == b) | (abs(a - b) <= _REL_TOL * np.minimum(abs(a), abs(b)))
     if HAS_NUMPY and (isinstance(a, np.ndarray) or isinstance(b, np.ndarray)):
         return np.isclose(a, b, rtol=_REL_TOL, atol=0.0)
     return bool(a == b or abs(a - b) <= _REL_TOL * min(abs(a), abs(b)))
@@ -44,14 +61,14 @@ def _close(a, b):
 def _not(value):
     if isinstance(value, list):
         return [not v for v in value]
-    if HAS_NUMPY and isinstance(value, np.ndarray):
+    if _is_pandas(value) or (HAS_NUMPY and isinstance(value, np.ndarray)):
         return ~value
     return not value
 
 
 class Quantity:
     """
-    A value (number, list or numpy array) with units.
+    A value (number, list, numpy array or pandas object) with units.
 
     Units are kept as written, as {unit: exponent}. The registry knows the
     factor and the base dimensions of each one, and every conversion, sum and
@@ -61,6 +78,9 @@ class Quantity:
     temperature. Differences use the matching 'delta_' unit (delta_degC), and
     so does any offset unit that is part of a compound unit such as J/degC.
     """
+
+    # Makes pandas (2.1+) leave series * quantity to Quantity, which keeps the units
+    __pandas_priority__ = 5000
 
     def __init__(self, value, unit, registry):
         if HAS_NUMPY and isinstance(value, list):
@@ -228,19 +248,26 @@ class Quantity:
         return f"{num_str or '1'}/{den_str}"
 
     def __str__(self):
-        return f"{self.value} {self._unit_str()}".strip()
+        return self._with_unit(str(self.value))
+
+    def _with_unit(self, text):
+        # Tables take several lines, so their unit goes on a line of its own
+        separator = "\nUnits: " if _is_pandas(self.value) and self._units else " "
+        return f"{text}{separator}{self._unit_str()}".strip()
 
     def __format__(self, spec):
         """Apply the format spec to the value: f"{q:.2f}" -> '1.23 m'"""
         if not spec:
             return str(self)
-        if HAS_NUMPY and isinstance(self.value, np.ndarray):
+        if _is_pandas(self.value) and hasattr(self.value, 'to_string'):
+            text = self.value.to_string(float_format=lambda v: format(v, spec))
+        elif HAS_NUMPY and isinstance(self.value, np.ndarray):
             text = np.array2string(self.value, formatter={'all': lambda v: format(v, spec)})
         elif isinstance(self.value, list):
             text = "[" + ", ".join(format(v, spec) for v in self.value) + "]"
         else:
             text = format(self.value, spec)
-        return f"{text} {self._unit_str()}".strip()
+        return self._with_unit(text)
 
     def __repr__(self):
         return f"<Quantity({self.value}, {self._units})>"
@@ -375,6 +402,8 @@ class Quantity:
         """Return other as a Quantity, or None if it is some unrelated type."""
         if _is_plain(other):
             return Quantity(other, {}, self.registry)
+        if _is_pandas(other):
+            raise TypeError("Cannot compare a quantity with a pandas object of dtype object")
         return other if isinstance(other, Quantity) else None
 
     def _compare(self, func, other):

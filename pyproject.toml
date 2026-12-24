@@ -10,7 +10,7 @@ authors = [
 ]
 description = "A lightweight, flexible Python library for handling physical units"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.8"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -20,6 +20,15 @@ dependencies = [
     "numpy",
 ]
 
+[project.optional-dependencies]
+test = ["pytest", "pandas", "matplotlib"]
+
 [project.urls]
-"Homepage" = "https://github.com/edgardmireles/DimPy"
-"Bug Tracker" = "https://github.com/edgardmireles/DimPy/issues"
+"Homepage" = "https://github.com/EdgarConD/DimPy"
+"Bug Tracker" = "https://github.com/EdgarConD/DimPy/issues"
+
+[tool.setuptools]
+packages = ["dimpy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

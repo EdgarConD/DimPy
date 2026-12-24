@@ -79,6 +79,25 @@ Trigonometric functions, `exp` and `log` need dimensionless input. Numpy
 functions that DimPy does not support raise a `TypeError` instead of dropping the
 units; use `q.value` to drop them on purpose (`plt.bar`, for example, needs it).
 
+### Pandas
+
+Multiply a `Series` or `DataFrame` by a unit. The result keeps the index, and
+`.value` gives the pandas object back:
+
+```python
+import pandas as pd
+df = pd.DataFrame({'dist_km': [10.0, 30.0], 'time_hr': [2.0, 3.0]})
+
+speed = df['dist_km'] * reg.km / (df['time_hr'] * reg.hr)
+df['speed_ms'] = speed.to('m/s').value
+print(df[speed > 2 * reg.m / reg.s])  # Only the second row
+```
+
+-   Always store `.value` in a column. pandas columns cannot hold units, so
+    `df['x'] = q` and `pd.Series(q)` drop the unit and the index without warning.
+-   pandas 2.1 or later is needed. Older versions drop the unit in `series * unit`;
+    there, write the unit first (`reg.km * series`).
+
 ### Temperature
 
 `degC` and `degF` are absolute temperatures. Differences use the matching
@@ -99,9 +118,10 @@ always read as a difference.
 ## Project Structure
 
 -   `dimpy/`: Core package code.
--   `main.py`: Demo script.
--   `fluid_mechanics_example.py`: Example solution for a pump calculation.
--   `heat_transfer_example.py`: Example solution for a heat transfer problem.
+-   `examples/demo.py`: Demo script.
+-   `examples/fluid_mechanics_example.py`: Example solution for a pump calculation.
+-   `examples/heat_transfer_example.py`: Example solution for a heat transfer problem.
+-   `tests/`: Test suite. Run it with `pip install -e ".[test]"` and `pytest`.
 
 ## License
 
