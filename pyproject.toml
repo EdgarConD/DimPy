@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "dimensa"
 dynamic = ["version"]
 authors = [
-  { name="Edgard Mireles", email="edgardna47@gmail.com" },
+  { name="Edgard Mireles" },
 ]
 description = "Physical units that catch your mistakes, with uncertainty, equations and a calculator for people and AI"
 readme = "README.md"
