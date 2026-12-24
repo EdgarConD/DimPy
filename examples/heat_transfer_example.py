@@ -1,4 +1,4 @@
-from dimpy import UnitRegistry
+from dimensa import UnitRegistry
 import math
 
 def solve_heat_transfer_problem():

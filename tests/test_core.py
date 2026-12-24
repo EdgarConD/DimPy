@@ -1,6 +1,6 @@
 import pytest
 import math
-from dimpy import UnitRegistry, constants
+from dimensa import UnitRegistry, constants
 
 # Check for numpy
 try:
@@ -29,16 +29,16 @@ def test_dynamic_prefixes(reg):
 def test_list_support(reg):
     # Create Quantity from list
     lens = [1, 2, 3] * reg.meter
-    assert lens.value == [1, 2, 3]
+    assert list(lens.value) == [1, 2, 3]
     
     # Convert list
     lens_cm = lens.to('centimeter')
-    assert lens_cm.value == [100.0, 200.0, 300.0]
+    assert list(lens_cm.value) == [100.0, 200.0, 300.0]
     
     # List Arithmetic
     # [1, 2, 3] m + 1 m = [2, 3, 4] m
     lens_plus_1 = lens + 1 * reg.meter
-    assert lens_plus_1.value == [2, 3, 4]
+    assert list(lens_plus_1.value) == [2, 3, 4]
 
 @pytest.mark.skipif(not HAS_NUMPY, reason="Numpy not installed")
 def test_numpy_support(reg):

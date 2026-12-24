@@ -1,4 +1,4 @@
-from dimpy import UnitRegistry
+from dimensa import UnitRegistry
 try:
     import numpy as np
     HAS_NUMPY = True
@@ -80,7 +80,7 @@ def main():
     print(f"Parsed '50 kg * m / s^2': {p2}")
     
     print("\n--- Physical Constants ---")
-    from dimpy import constants
+    from dimensa import constants
     print(f"Speed of light (c): {constants.c}")
     print(f"c in km/s: {constants.c.to('km/s')}")
     print(f"Standard Gravity (g_0): {constants.g_0}")
