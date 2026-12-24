@@ -15,6 +15,16 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+    # A version can never be uploaded twice to PyPI, not even after deleting it
+    - name: Check that the tag matches the version
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: |
+        version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' dimensa/__init__.py)
+        if [ "$TAG" != "v$version" ]; then
+          echo "::error::The tag is $TAG, but the version is $version. Use the tag v$version."
+          exit 1
+        fi
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -24,6 +34,8 @@ jobs:
         python3 -m pip install build --user
     - name: Build a binary wheel and a source tarball
       run: python3 -m build
+    - name: Check the metadata and the README
+      run: pipx run twine check --strict dist/*
     - name: Store the distribution packages
       uses: actions/upload-artifact@v7
       with:
