@@ -4,17 +4,34 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dimensa"
-version = "0.1.0"
+dynamic = ["version"]
 authors = [
-  { name="Edgard Mireles", email="edgardna47@gmail.com" },
+  { name="Edgard Mireles" },
 ]
-description = "A lightweight, flexible Python library for handling physical units"
+description = "Physical units that catch your mistakes, with uncertainty, equations and a calculator for people and AI"
 readme = "README.md"
 requires-python = ">=3.8"
+keywords = [
+    "units", "physical units", "dimensional analysis", "unit conversion", "uncertainty",
+    "engineering", "physics", "education", "latex", "mcp",
+]
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
     "numpy",
@@ -32,9 +49,14 @@ dimensa-mcp = "dimensa.mcp_server:main"
 [project.urls]
 "Homepage" = "https://github.com/EdgarConD/Dimensa"
 "Bug Tracker" = "https://github.com/EdgarConD/Dimensa/issues"
+"Changelog" = "https://github.com/EdgarConD/Dimensa/blob/main/CHANGELOG.md"
+"Spanish README" = "https://github.com/EdgarConD/Dimensa/blob/main/README.es.md"
 
 [tool.setuptools]
 packages = ["dimensa"]
+
+[tool.setuptools.dynamic]
+version = { attr = "dimensa.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

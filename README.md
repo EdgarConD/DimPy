@@ -68,7 +68,7 @@ except ValueError as error:
 ## Installation
 
 ```bash
-pip install git+https://github.com/EdgarConD/Dimensa
+pip install dimensa
 ```
 
 It needs Python 3.8 or later, and installs NumPy and uncertainties.
@@ -253,7 +253,7 @@ The **MCP server** offers the tools `calculate`, `convert` and `list_units` to a
 compatible assistant. It needs Python 3.10 or later. In Claude Code:
 
 ```bash
-pip install "dimensa[mcp] @ git+https://github.com/EdgarConD/Dimensa"
+pip install "dimensa[mcp]"
 claude mcp add dimensa -- dimensa-mcp
 ```
 

@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+import dimensa
 from dimensa import CalcError, UnitRegistry, calc, calculate, constants
 from dimensa.__main__ import main
 from dimensa.calculator import CONSTANTS, convert, list_units
@@ -246,6 +247,12 @@ def test_command_line(capsys):
     assert json.loads(capsys.readouterr().out)['value'] == 5
     assert main(["--units"]) == 0
     assert 'units' in json.loads(capsys.readouterr().out)
+
+
+def test_version(capsys):
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert capsys.readouterr().out == f"dimensa {dimensa.__version__}\n"
 
 
 def test_run_as_module():

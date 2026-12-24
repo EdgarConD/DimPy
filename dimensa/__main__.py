@@ -3,6 +3,7 @@ import argparse
 import json
 import sys
 
+from . import __version__
 from .calculator import calculate, list_units
 
 
@@ -10,6 +11,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog='dimensa', description="Calculate with physical units.",
         epilog='Example: dimensa "0.5 * m * v^2" --to kJ --var m="1200 kg" --var v="90 km/h"')
+    parser.add_argument('--version', action='version', version=f'dimensa {__version__}')
     parser.add_argument('expression', nargs='?', help='for example "80 kg * 9.81 m/s^2"')
     parser.add_argument('--to', metavar='UNIT', help="unit of the result")
     parser.add_argument('--var', metavar='NAME=VALUE', action='append', default=[],
