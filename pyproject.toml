@@ -21,7 +21,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "pandas", "matplotlib", "scipy", "sympy"]
+test = ["pytest", "pandas", "matplotlib", "scipy", "sympy", "mcp>=2; python_version >= '3.10'"]
+mcp = ["mcp>=2; python_version >= '3.10'"]
+
+[project.scripts]
+dimensa = "dimensa.__main__:main"
+dimensa-mcp = "dimensa.mcp_server:main"
 
 [project.urls]
 "Homepage" = "https://github.com/EdgarConD/DimPy"

@@ -42,12 +42,15 @@ except ValueError as error:
 | **Safe temperatures** | Absolute temperatures and differences are never confused |
 | **SI prefixes** | `reg.kilometer`, `reg.nm`, `reg.GW`, … |
 | **Your own units** | `reg.define('mpg', 'mile/gallon')` |
+| **Ready for AI** | A text calculator and an MCP server, with errors that explain themselves |
 | **Works with your tools** | NumPy, pandas and SymPy keep the units; SciPy with a simple pattern |
 
 ## Contents
 
 [Installation](#installation) ·
 [Basics](#basics) ·
+[Quick calculator](#quick-calculator) ·
+[AI assistants](#for-ai-assistants) ·
 [Temperature](#temperature) ·
 [NumPy](#numpy) ·
 [pandas](#pandas) ·
@@ -140,6 +143,81 @@ print(f"{photon.to('J'):.3e}")           # 3.973e-19 J
 | `constants.g_0` | Standard gravity |
 | `constants.h` | Planck constant |
 | `constants.k_B` | Boltzmann constant |
+| `constants.N_A` | Avogadro constant |
+| `constants.R` | Molar gas constant |
+| `constants.e` | Elementary charge |
+| `constants.m_e`, `constants.m_p` | Electron and proton mass |
+| `constants.epsilon_0` | Vacuum permittivity |
+| `constants.sigma` | Stefan-Boltzmann constant |
+
+## Quick calculator
+
+`calc` solves a whole calculation written as text:
+
+```python
+from dimensa import calc
+
+energy = calc("0.5 * m * v^2", to="kJ", m="1200 kg", v="90 km/h")
+print(energy)                            # 375.0 kJ
+```
+
+- **A unit follows its number**, joined without spaces around `*` and `/`. So
+  `10 km / 2 h` is `(10 km) / (2 h)`.
+- **Write every multiplication** with `*`.
+- **Functions:** `sqrt` `cbrt` `abs` `min` `max` `exp` `ln` `log10` `log2`, and the
+  trigonometric ones.
+- **Constants:** `pi` `c_0` `g_0` `G_N` `h_P` `k_B` `N_A` `R_gas` `q_e` `m_e` `m_p`
+  `eps_0` `sigma_SB`.
+
+If something can be read in two ways, it is an error that says how to write it. The
+text is never run as Python code.
+
+It also works from the terminal:
+
+```bash
+dimensa "80 kg * 9.81 m/s^2" --to N
+dimensa "0.5 * m * v^2" --to kJ --var m="1200 kg" --var v="90 km/h" --json
+```
+
+## For AI assistants
+
+Language models are good at choosing a formula, and less so at arithmetic and unit
+conversions. Dimensa can do that part, and tell them when the formula does not add up.
+
+`calculate` returns a dictionary ready for JSON, with errors that explain how to fix
+the calculation:
+
+```python
+from dimensa import calculate
+
+answer = calculate("80 kg * 9.81 m/s^2", to="J")
+print(answer['message'])                 # The result is force (N), not energy (J)
+print(answer['hint'])                    # To get energy (J), multiply by length (m)
+```
+
+When it works, the answer has `result`, `value`, `unit`, `kind` and `interpreted_as`,
+which shows how the expression was read.
+
+The **MCP server** offers the tools `calculate`, `convert` and `list_units` to any
+compatible assistant. It needs Python 3.10 or later. In Claude Code:
+
+```bash
+pip install "dimensa[mcp] @ git+https://github.com/EdgarConD/DimPy"
+claude mcp add dimensa -- dimensa-mcp
+```
+
+In other applications, add it to their MCP configuration:
+
+```json
+{
+  "mcpServers": {
+    "dimensa": { "command": "dimensa-mcp" }
+  }
+}
+```
+
+Dimensa checks the units, not the physics: a wrong formula with the right dimensions
+still gives a wrong result.
 
 ## Temperature
 
