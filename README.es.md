@@ -4,11 +4,11 @@
 
 **Unidades físicas para Python que detectan tus errores antes de que lleguen al resultado.**
 
-[![Tests](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml/badge.svg)](https://github.com/EdgarConD/DimPy/actions/workflows/tests.yml)
+[![Tests](https://github.com/EdgarConD/Dimensa/actions/workflows/tests.yml/badge.svg)](https://github.com/EdgarConD/Dimensa/actions/workflows/tests.yml)
 ![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)
-[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green)](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green)](https://github.com/EdgarConD/Dimensa/blob/main/LICENSE)
 
-[English](https://github.com/EdgarConD/DimPy/blob/main/README.md) · **Español**
+[English](https://github.com/EdgarConD/Dimensa/blob/main/README.md) · **Español**
 
 </div>
 
@@ -42,12 +42,15 @@ except ValueError as error:
 | **Temperaturas seguras** | Nunca se confunde una temperatura absoluta con una diferencia |
 | **Prefijos SI** | `reg.kilometer`, `reg.nm`, `reg.GW`, … |
 | **Tus propias unidades** | `reg.define('mpg', 'mile/gallon')` |
+| **Lista para IA** | Una calculadora de texto y un servidor MCP, con errores que se explican solos |
 | **Funciona con tus herramientas** | NumPy, pandas y SymPy conservan las unidades; SciPy, con un patrón sencillo |
 
 ## Contenido
 
 [Instalación](#instalación) ·
 [Lo básico](#lo-básico) ·
+[Calculadora rápida](#calculadora-rápida) ·
+[Asistentes de IA](#para-asistentes-de-ia) ·
 [Temperatura](#temperatura) ·
 [NumPy](#numpy) ·
 [pandas](#pandas) ·
@@ -61,7 +64,7 @@ except ValueError as error:
 ## Instalación
 
 ```bash
-pip install git+https://github.com/EdgarConD/DimPy
+pip install git+https://github.com/EdgarConD/Dimensa
 ```
 
 Necesita Python 3.8 o posterior, e instala NumPy.
@@ -141,6 +144,81 @@ print(f"{photon.to('J'):.3e}")           # 3.973e-19 J
 | `constants.g_0` | Gravedad estándar |
 | `constants.h` | Constante de Planck |
 | `constants.k_B` | Constante de Boltzmann |
+| `constants.N_A` | Constante de Avogadro |
+| `constants.R` | Constante de los gases |
+| `constants.e` | Carga elemental |
+| `constants.m_e`, `constants.m_p` | Masa del electrón y del protón |
+| `constants.epsilon_0` | Permitividad del vacío |
+| `constants.sigma` | Constante de Stefan-Boltzmann |
+
+## Calculadora rápida
+
+`calc` resuelve un cálculo completo escrito como texto:
+
+```python
+from dimensa import calc
+
+energy = calc("0.5 * m * v^2", to="kJ", m="1200 kg", v="90 km/h")
+print(energy)                            # 375.0 kJ
+```
+
+- **La unidad va después de su número**, unida sin espacios alrededor de `*` y `/`. Así,
+  `10 km / 2 h` es `(10 km) / (2 h)`.
+- **Escribe todas las multiplicaciones** con `*`.
+- **Funciones:** `sqrt` `cbrt` `abs` `min` `max` `exp` `ln` `log10` `log2`, y las
+  trigonométricas.
+- **Constantes:** `pi` `c_0` `g_0` `G_N` `h_P` `k_B` `N_A` `R_gas` `q_e` `m_e` `m_p`
+  `eps_0` `sigma_SB`.
+
+Si algo se puede leer de dos formas, da un error que dice cómo escribirlo. El texto
+nunca se ejecuta como código Python.
+
+También funciona desde la terminal:
+
+```bash
+dimensa "80 kg * 9.81 m/s^2" --to N
+dimensa "0.5 * m * v^2" --to kJ --var m="1200 kg" --var v="90 km/h" --json
+```
+
+## Para asistentes de IA
+
+Los modelos de lenguaje eligen bien la fórmula, pero fallan más en la aritmética y al
+convertir unidades. Dimensa puede hacer esa parte y avisarles si la fórmula no cuadra.
+
+`calculate` devuelve un diccionario listo para JSON, con errores que explican cómo
+corregir el cálculo:
+
+```python
+from dimensa import calculate
+
+answer = calculate("80 kg * 9.81 m/s^2", to="J")
+print(answer['message'])                 # The result is force (N), not energy (J)
+print(answer['hint'])                    # To get energy (J), multiply by length (m)
+```
+
+Cuando funciona, la respuesta trae `result`, `value`, `unit`, `kind` e
+`interpreted_as`, que muestra cómo se leyó la expresión.
+
+El **servidor MCP** ofrece las herramientas `calculate`, `convert` y `list_units` a
+cualquier asistente compatible. Necesita Python 3.10 o posterior. En Claude Code:
+
+```bash
+pip install "dimensa[mcp] @ git+https://github.com/EdgarConD/Dimensa"
+claude mcp add dimensa -- dimensa-mcp
+```
+
+En otras aplicaciones, añádelo a su configuración de MCP:
+
+```json
+{
+  "mcpServers": {
+    "dimensa": { "command": "dimensa-mcp" }
+  }
+}
+```
+
+Dimensa comprueba las unidades, no la física: una fórmula equivocada con las
+dimensiones correctas seguirá dando un resultado equivocado.
 
 ## Temperatura
 
@@ -274,7 +352,7 @@ v = np.sqrt(constants.G * earth_mass / radius)
 print(f"{v.to('km/s'):.2f}")             # 7.67 km/s
 ```
 
-Programas completos, en [`examples/`](https://github.com/EdgarConD/DimPy/tree/main/examples):
+Programas completos, en [`examples/`](https://github.com/EdgarConD/Dimensa/tree/main/examples):
 
 | Ejemplo | Problema |
 |---|---|
@@ -334,8 +412,8 @@ caballo de vapor y `cal` equivale a 4.184 J.
 ## Desarrollo
 
 ```bash
-git clone https://github.com/EdgarConD/DimPy
-cd DimPy
+git clone https://github.com/EdgarConD/Dimensa
+cd Dimensa
 pip install -e ".[test]"
 pytest
 ```
@@ -344,4 +422,4 @@ Los tests también ejecutan todos los ejemplos de este README y comprueban su sa
 
 ## Licencia
 
-[MIT](https://github.com/EdgarConD/DimPy/blob/main/LICENSE)
+[MIT](https://github.com/EdgarConD/Dimensa/blob/main/LICENSE)
