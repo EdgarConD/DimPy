@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "pandas", "matplotlib"]
+test = ["pytest", "pandas", "matplotlib", "scipy", "sympy"]
 
 [project.urls]
 "Homepage" = "https://github.com/EdgarConD/DimPy"

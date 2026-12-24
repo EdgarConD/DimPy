@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from dimpy import UnitRegistry
+from dimpy import UnitRegistry, UnitStrippedWarning
 
 
 @pytest.fixture
@@ -154,7 +154,8 @@ def test_unsupported_functions_raise(reg, np):
                       lambda x: np.add(x, x, out=np.zeros(2))):
         with pytest.raises(TypeError):
             operation(q)
-    assert list(np.asarray(q)) == [1, 2]
+    with pytest.warns(UnitStrippedWarning):
+        assert list(np.asarray(q)) == [1, 2]
 
 
 def test_shape(reg, np):
@@ -168,5 +169,6 @@ def test_matplotlib(reg):
     plt = pytest.importorskip("matplotlib.pyplot")
     x, y = [1, 2, 3] * reg.s, [1, 2, 3] * reg.m
     for draw in (plt.plot, plt.scatter):
-        draw(x, y)
+        with pytest.warns(UnitStrippedWarning):
+            draw(x, y)
     plt.close("all")

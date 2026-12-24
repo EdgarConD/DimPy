@@ -1,5 +1,6 @@
 import numbers
 import sys
+import warnings
 
 try:
     import numpy as np
@@ -11,6 +12,16 @@ except ImportError:
 # Relative tolerance for comparisons, so that float rounding inside the
 # conversion factors does not make e.g. 3 ft differ from 1 yd.
 _REL_TOL = 1e-12
+
+
+class UnitStrippedWarning(UserWarning):
+    """A quantity was turned into a plain array, losing its units."""
+
+
+def _is_sympy(value):
+    """True for a SymPy expression or matrix, without importing sympy."""
+    sp = sys.modules.get('sympy')
+    return sp is not None and isinstance(value, (sp.Expr, sp.MatrixBase))
 
 
 def _is_pandas(value):
@@ -26,9 +37,10 @@ def _has_objects(value):
 
 
 def _is_plain(value):
-    """True for unitless operands: numbers, lists, numpy arrays and pandas objects."""
+    """True for unitless operands: numbers, lists, numpy, pandas and sympy objects."""
     return (isinstance(value, (numbers.Number, list))
             or (HAS_NUMPY and isinstance(value, np.ndarray))
+            or _is_sympy(value)
             or (_is_pandas(value) and not _has_objects(value)))
 
 
@@ -50,12 +62,32 @@ def _apply(func, a, b):
 
 
 def _close(a, b):
+    if _is_sympy(a) or _is_sympy(b):
+        if a == b:
+            return True
+        sp = sys.modules['sympy']
+        if b == 0 or isinstance(a, sp.MatrixBase) or isinstance(b, sp.MatrixBase):
+            return False
+        ratio = sp.simplify(a / b)
+        return bool(ratio.is_number and abs(ratio - 1) <= _REL_TOL)
     if _is_pandas(a) or _is_pandas(b):
         # np.isclose would drop the index
         return (a == b) | (abs(a - b) <= _REL_TOL * np.minimum(abs(a), abs(b)))
     if HAS_NUMPY and (isinstance(a, np.ndarray) or isinstance(b, np.ndarray)):
         return np.isclose(a, b, rtol=_REL_TOL, atol=0.0)
     return bool(a == b or abs(a - b) <= _REL_TOL * min(abs(a), abs(b)))
+
+
+def _less(a, b):
+    if _is_sympy(a) or _is_sympy(b):
+        return False if _close(a, b) else a < b
+    return (a < b) & _not(_close(a, b))
+
+
+def _less_equal(a, b):
+    if _is_sympy(a) or _is_sympy(b):
+        return True if _close(a, b) else a <= b
+    return (a < b) | _close(a, b)
 
 
 def _not(value):
@@ -68,7 +100,8 @@ def _not(value):
 
 class Quantity:
     """
-    A value (number, list, numpy array or pandas object) with units.
+    A value (number, list, numpy array, pandas object or sympy
+    expression) with units.
 
     Units are kept as written, as {unit: exponent}. The registry knows the
     factor and the base dimensions of each one, and every conversion, sum and
@@ -81,6 +114,8 @@ class Quantity:
 
     # Makes pandas (2.1+) leave series * quantity to Quantity, which keeps the units
     __pandas_priority__ = 5000
+    # The same for sympy (its own expressions have 10)
+    _op_priority = 1000
 
     def __init__(self, value, unit, registry):
         if HAS_NUMPY and isinstance(value, list):
@@ -181,7 +216,11 @@ class Quantity:
     # --- Numpy protocol (only used when numpy is installed) ---
 
     def __array__(self, dtype=None, copy=None):
-        """Support for converting Quantity to numpy array (strips units)"""
+        """Convert to a numpy array, warning that the units are lost"""
+        if self._units:
+            warnings.warn(
+                f"The unit '{self._unit_str()}' is lost when converting to a plain array; "
+                "use .to(unit).value to choose the unit", UnitStrippedWarning, stacklevel=2)
         return np.array(self.value, dtype=dtype)
 
     @property
@@ -438,13 +477,13 @@ class Quantity:
         return self._compare(func, other)
 
     def __lt__(self, other):
-        return self._order(lambda a, b: (a < b) & _not(_close(a, b)), other)
+        return self._order(_less, other)
 
     def __le__(self, other):
-        return self._order(lambda a, b: (a < b) | _close(a, b), other)
+        return self._order(_less_equal, other)
 
     def __gt__(self, other):
-        return self._order(lambda a, b: (a > b) & _not(_close(a, b)), other)
+        return self._order(lambda a, b: _less(b, a), other)
 
     def __ge__(self, other):
-        return self._order(lambda a, b: (a > b) | _close(a, b), other)
+        return self._order(lambda a, b: _less_equal(b, a), other)

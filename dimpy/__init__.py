@@ -1,2 +1,2 @@
 from .registry import UnitRegistry
-from .quantity import Quantity
+from .quantity import Quantity, UnitStrippedWarning
