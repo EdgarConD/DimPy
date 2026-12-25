@@ -1,6 +1,11 @@
 <div align="center">
 
-# Dimensa
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EdgarConD/Dimensa/main/docs/images/dimensa-logo-dark.svg">
+<img src="https://raw.githubusercontent.com/EdgarConD/Dimensa/main/docs/images/dimensa-logo.svg" alt="Dimensa" width="420">
+</picture>
+</h1>
 
 **Unidades físicas para Python que detectan tus errores antes de que lleguen al resultado.**
 
