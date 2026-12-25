@@ -38,6 +38,13 @@ except ValueError as error:
     print(error)  # Incompatible dimensions: {'meter': 1} vs {'second': 1}
 ```
 
+<div align="center">
+<a href="https://www.youtube.com/watch?v=2Kp1QsyLRWE"><img src="https://raw.githubusercontent.com/EdgarConD/Dimensa/main/docs/images/video.png" alt="Watch the Dimensa demo on YouTube" width="480"></a>
+
+**[▶ Watch the 34-second demo](https://www.youtube.com/watch?v=2Kp1QsyLRWE)**
+
+</div>
+
 ## Features
 
 | | |
